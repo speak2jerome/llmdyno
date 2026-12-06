@@ -130,6 +130,7 @@ server returned), and these methods:
 | `check(exact = false)` | Memory fit of a local profile: the verdict (`fits`, `tight`, `spill`, `oom`, …), projected VRAM and warnings. `exact: true` also runs llama.cpp's own fit check (about 2 seconds). |
 | `test()` | The quick test: loads the model, measures speed and VRAM and checks tool calling (about 20 seconds locally; two short requests for a cloud model). |
 | `duplicate(name?)` | A copy, optionally renamed. |
+| `launchSpec(harness = "pi", { proxy?, sessionId?, port? })` | How to run the profile with a harness outside LLMDyno's runner: the llama-server command line, the run proxy's script and environment, and the harness's files, environment and commands (`spec_version` 1). Never includes the API key. See [Building on LLMDyno](BUILDING_ON.md#run-a-profile-your-own-way). |
 | `export()` | The profile as a portable JSON `Download`, without API keys. |
 | `delete()` | Delete it. Results of past runs are kept. |
 
@@ -261,6 +262,8 @@ anything; `dyno.unloadSample()` removes it.
 | `listModels()` | Model files in the server's data folder. |
 | `searchModels(q, { sort?, limit? })` | GGUF repositories on Hugging Face. |
 | `specs(refresh = false)` | The server machine's hardware: CPU, RAM, GPUs, Docker. |
+| `machine(refresh = false)` | The same in a stable shape (`summary_version` 1): `os`, `cpu`, `ram_gb`, `gpus`, `primary_gpu`, `docker` (with `buildx`), `notes`. |
+| `paths()` | Where the server keeps things: data folder, run proxy script, llama.cpp, ports, harness images, and `api_version`. |
 | `gpu()` | Live GPU usage on the server. |
 | `server` | What the server said about itself on connect. |
 

@@ -149,7 +149,11 @@ def decode_tps_estimate(meta, params, mem, gpu):
     cpu_share = max(mem["cpu"]["weights"] * MIB - embd, 0) / max(meta["total_bytes"], 1)
     gpu_time = active * (1 - cpu_share) / (gpu["bandwidth_gbs"] * 1e9 * 0.62)
     cpu_time = active * cpu_share / (60e9 * 0.6)                 # dual-channel DDR5 class
-    t = gpu_time + cpu_time
+    # Each layer also costs a fixed time per token (kernel launches, synchronisation), more for MoE routing. Calibrated
+    # on an RTX 5080: Qwen3.6 35B-A3B measured 163 tok/s (roofline alone said 294), gpt-oss-20b 178 (231), and
+    # Qwen3.8 27B dense 53 (50).
+    per_layer = 60e-6 if meta.get("expert_count") else 20e-6
+    t = gpu_time + cpu_time + per_layer * int(meta.get("n_layer") or 0)
     return round(1 / t, 1) if t > 0 else None
 
 

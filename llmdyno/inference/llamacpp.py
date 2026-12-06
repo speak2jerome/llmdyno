@@ -154,13 +154,108 @@ def find_release(variant, os_family=None, arch=None):
                        f"{os_family}/{arch}")
 
 
+def build_number(version):
+    """11871 from "b11871", "version: 0.7.0-dev (build 11871, commit …)" or "version: 11871 (…)"; None if unknown."""
+    m = re.search(r"\bb(\d{3,})\b", str(version or "")) or re.search(r"build\s+(\d+)", str(version or "")) \
+        or re.search(r"version:\s*(\d+)\s*\(", str(version or ""))
+    return int(m.group(1)) if m else None
+
+
 def installed():
     s = config.get("llama_cpp")
     p = Path(s.get("path") or "")
     server = p / f"llama-server{EXE}" if p.is_dir() else p
     ok = server.is_file()
+    build = build_number(s.get("version")) if ok else None
     return {"installed": ok, "path": str(server) if ok else "", "dir": str(server.parent) if ok else "",
-            "version": s.get("version", ""), "backend": s.get("backend", "")}
+            "version": f"b{build}" if build else s.get("version", ""), "build": build,
+            "backend": s.get("backend", "")}
+
+
+# ------------------------------------------------------------------ is it current?
+# llama.cpp publishes a build for nearly every merged change, 20 to 40 a day. New model architectures, tokenizers and
+# speed-ups arrive that way, so a build a few weeks old can be unable to load a new model or noticeably slower.
+OUTDATED_BUILDS = 200                     # about a week of releases
+_LATEST_TTL_S = 6 * 3600
+
+
+def latest_release(refresh=False):
+    """{tag, build, published_at, checked_at} for llama.cpp's newest release, asked of GitHub at most every six hours
+    (kept in <data>/cache/llama_cpp_latest.json). None when GitHub can't be reached and nothing is cached."""
+    cache = config.DATA / "cache" / "llama_cpp_latest.json"
+    old = None
+    try:
+        old = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if old and not refresh and time.time() - old.get("checked_at", 0) < _LATEST_TTL_S:
+        return old
+    try:
+        r = httpx.get(RELEASES_API, timeout=8, headers={"Accept": "application/vnd.github+json"})
+        r.raise_for_status()
+        rel = next(x for x in r.json() if re.fullmatch(r"b\d+", x.get("tag_name", "")))
+    except (httpx.HTTPError, StopIteration, ValueError, KeyError):
+        return old
+    out = {"tag": rel["tag_name"], "build": int(rel["tag_name"][1:]), "published_at": rel.get("published_at"),
+           "checked_at": time.time()}
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(out), encoding="utf-8")
+    except OSError:
+        pass
+    return out
+
+
+def update_status(refresh=False):
+    """How the llama.cpp LLMDyno uses compares with the newest release: {installed, version, build, backend, managed,
+    latest, latest_build, published_at, behind, outdated, variant, note}. `variant` is the build an update installs
+    (the one in use, or the best for this machine when you pointed LLMDyno at your own folder)."""
+    inst = installed()
+    managed = inst["backend"] not in ("", "existing")
+    try:
+        best = next((v["id"] for v in variants() if v.get("ok")), "cpu")
+    except Exception:  # noqa: BLE001 - detection problems must not hide the version check
+        best = "cpu"
+    out = {"installed": inst["installed"], "version": inst["version"], "build": inst["build"],
+           "backend": inst["backend"], "managed": managed, "variant": inst["backend"] if managed else best,
+           "latest": None, "latest_build": None, "published_at": None, "behind": None, "outdated": False, "note": None}
+    rel = latest_release(refresh)
+    if rel:
+        out.update(latest=rel["tag"], latest_build=rel["build"], published_at=rel.get("published_at"))
+    if not inst["installed"] or not rel:
+        return out
+    if inst["build"] is None:
+        out["note"] = "the installed llama-server doesn't report a build number, so LLMDyno can't tell how old it is"
+        return out
+    out["behind"] = max(0, rel["build"] - inst["build"])
+    out["outdated"] = out["behind"] >= OUTDATED_BUILDS
+    if out["outdated"]:
+        out["note"] = (f"llama.cpp {inst['version']} is {out['behind']} builds behind the newest release ({rel['tag']}"
+                       f"{', ' + str(rel['published_at'])[:10] if rel.get('published_at') else ''}). Newer builds load "
+                       "newer models and are often faster.")
+    return out
+
+
+def _prune_old_builds(keep, ctx=None):
+    """After an install, delete LLMDyno's own older builds in <data>/bin/llama.cpp, keeping the new one and the one
+    before it (to go back to). Folders you pointed LLMDyno at elsewhere are never touched."""
+    root = config.path("bin_dir") / "llama.cpp"
+    builds = sorted((d for d in root.iterdir() if d.is_dir() and re.match(r"b\d+-", d.name)
+                     and not d.name.endswith(".partial")),
+                    key=lambda d: (build_number(d.name) or 0, d.stat().st_mtime), reverse=True)
+    kept = [d for d in builds if d.resolve() == Path(keep).resolve()][:1] or builds[:1]
+    for d in builds:
+        if d in kept or len(kept) < 2:
+            if d not in kept:
+                kept.append(d)
+            continue
+        try:
+            shutil.rmtree(d)
+            if ctx:
+                ctx.log(f"Removed the older build {d.name}")
+        except OSError as e:                       # a build still in use (Windows locks running files) stays
+            if ctx:
+                ctx.log(f"Kept {d.name}: {e}")
 
 
 def binary(name):
@@ -221,6 +316,11 @@ def _extract(archive, target):
 
 def install(ctx):
     variant = ctx.params["variant"]
+    if server.running():
+        # switching builds halfway through a plan would mix two llama.cpp versions in one set of results
+        raise RuntimeError("a local model is loaded (a plan or quick test is using llama.cpp); update llama.cpp "
+                           "after it finishes")
+    before = installed()
     ctx.log(f"Looking for the newest llama.cpp release with a {variant} build ...")
     rel = find_release(variant)
     target = config.path("bin_dir") / "llama.cpp" / f"{rel['tag']}-{variant}"
@@ -253,10 +353,13 @@ def install(ctx):
                 shutil.move(str(f), bindir / f.name)
     shutil.rmtree(target, ignore_errors=True)
     tmp.rename(target)
-    server = next(target.rglob(f"llama-server{EXE}"))
-    ver = version_of(str(server)) or rel["tag"]
-    config.save_settings({"llama_cpp": {"path": str(server.parent), "version": ver, "backend": variant}})
-    ctx.log(f"Installed llama.cpp {ver} ({variant}) at {server.parent}")
+    exe = next(target.rglob(f"llama-server{EXE}"))
+    ver = version_of(str(exe)) or rel["tag"]
+    config.save_settings({"llama_cpp": {"path": str(exe.parent), "version": ver, "backend": variant}})
+    ctx.log(f"Installed llama.cpp {ver} ({variant}) at {exe.parent}"
+            + (f", replacing {before['version']}" if before["installed"] and before["version"] != ver else ""))
+    _prune_old_builds(target, ctx)
+    latest_release(refresh=True)
     ctx.result = installed()
 
 
@@ -448,3 +551,46 @@ class Server:
 
 
 server = Server()
+
+
+# ------------------------------------------------------------------ does this build know the model?
+_names_cache: dict = {}
+
+
+def _library_bytes():
+    """The installed llama.cpp library (or, for a static build, llama-server itself) as bytes, or None."""
+    inst = installed()
+    if not inst.get("installed"):
+        return None, None
+    d = Path(inst.get("dir") or Path(inst["path"]).parent)
+    for cand in (d / "llama.dll", d / "libllama.so", d / "libllama.dylib", d.parent / "lib" / "libllama.so",
+                 d.parent / "lib" / "libllama.dylib", Path(inst["path"])):
+        if cand.is_file():
+            key = (str(cand), cand.stat().st_mtime)
+            if _names_cache.get("key") != key:
+                _names_cache.update(key=key, data=cand.read_bytes())
+            return _names_cache["data"], inst
+    return None, inst
+
+
+def arch_support(meta):
+    """Can the installed llama.cpp load this model? Every architecture and pre-tokenizer name a build supports is
+    compiled into its library as a string, so a name that isn't there means "unknown model architecture" or "unknown
+    pre-tokenizer type" when the model loads. Worth knowing before a 20 GB download. Returns {supported: True, False or
+    None (no llama.cpp, or nothing to check), names checked, missing, build, note}."""
+    names = list(dict.fromkeys(n for n in ((meta or {}).get("arch"), (meta or {}).get("tokenizer_pre"))
+                               if n and n != "default"))
+    data, inst = _library_bytes()
+    build = re.search(r"build (\d+)", (inst or {}).get("version") or "")
+    build = build.group(1) if build else None
+    if data is None or not names:
+        return {"supported": None, "checked": names, "missing": [], "build": build, "note": None}
+    # the linker may merge a name into the end of a longer one ("qwen2" inside "rwkv6qwen2"), so look for the name
+    # and its terminating null byte rather than a whole string
+    missing = [n for n in names if (n.encode() + b"\x00") not in data]
+    note = None
+    if missing:
+        what = " and ".join(f"'{n}'" for n in missing)
+        note = (f"The installed llama.cpp{f' (build {build})' if build else ''} does not know {what}, so it can't load "
+                "this model. Update llama.cpp on the Setup page (or llmdyno.update_llama_cpp()) before downloading.")
+    return {"supported": not missing, "checked": names, "missing": missing, "build": build, "note": note}

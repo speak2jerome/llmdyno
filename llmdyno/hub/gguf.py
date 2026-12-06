@@ -254,6 +254,7 @@ def summarize(headers):
         "chat_template_tools": ("tools" in tmpl) or ("tool_call" in tmpl), "chat_template_thinking": ("think" in tmpl),
         "has_chat_template": bool(tmpl), "sampling": sampling,
         "split_count": kv.get("split.count", 1) or 1,
+        "tokenizer_pre": kv.get("tokenizer.ggml.pre") or None, "tokenizer_model": kv.get("tokenizer.ggml.model") or None,
     }
 
 

@@ -62,6 +62,13 @@ def check(force=False):
         acts.append({"id": "link", "label": "Docker download page", "kind": "link", "url": "https://docs.docker.com/get-docker/"})
         out.append(_dep("docker", "Docker", "required", False, "Not installed", acts,
                         "Agents and graders run in offline Docker sandboxes."))
+    if d.get("running") and d.get("buildx") is False:
+        from ..harnesses.images import BUILDX_HINT
+        out.append(_dep("docker_buildx", "Docker buildx", "recommended", False,
+                        "Not installed: images are built with Docker's legacy builder, which works but is slower.",
+                        [{"id": "copy", "label": "Copy Homebrew command", "kind": "copy",
+                          "text": "brew install docker-buildx"}] if IS_MAC else [],
+                        BUILDX_HINT))
     if d.get("running") and d.get("mem_total_bytes"):
         gb = d["mem_total_bytes"] / 2**30
         out.append(_dep("docker_memory", "Docker memory", "recommended", gb >= 8, f"{gb:.0f} GB available to containers",
@@ -78,6 +85,17 @@ def check(force=False):
                           "text": "docker run --privileged --rm tonistiigi/binfmt --install amd64"}],
                         "The sandbox and harness images build natively for ARM64. Turn on x86-64 emulation (Rosetta on "
                         "Apple Silicon, QEMU binfmt on Linux) only if you plan to run SWE-bench tasks."))
+    try:
+        ks = secrets.status()
+    except ValueError as e:                    # a mistyped LLMDYNO_SECRETS
+        ks = {"backend": "?", "encrypted": False, "note": str(e)}
+    out.append(_dep("key_storage", "Key storage", "recommended", ks["encrypted"], f"{ks['backend']}: {ks['note']}",
+                    [] if ks["encrypted"] else
+                    [{"id": "copy", "label": "Copy the command for the Secret Service", "kind": "copy",
+                      "text": "sudo apt install gnome-keyring  # or your desktop's keyring; then restart LLMDyno"}],
+                    "Where API keys and the access token are kept. Without a system keyring they are stored in plain "
+                    "text, readable only by your user; LLMDYNO_SECRETS=memory keeps them out of every file instead "
+                    "(keys then come from environment variables or llmdyno.session_keys())."))
     g = sysspecs.primary_gpu(s)
     if g and g.get("vendor") == "Apple":
         lim = g.get("vram_total_mib") or 0
@@ -108,6 +126,23 @@ def check(force=False):
                     [{"id": "install_llama", "label": "Download and install", "kind": "job", "variants": variants},
                      {"id": "use_existing_llama", "label": "Use an existing folder", "kind": "path"}],
                     "Runs local GGUF models (llama-server) and measures memory with llama-fit-params.", group="local"))
+    if inst["installed"]:
+        up = llamacpp.update_status(refresh=force)
+        if up["latest"] and up["behind"] is not None:
+            # the build the update installs comes first in the menu: the one in use, else the best for this machine
+            menu = sorted(variants, key=lambda v: v["id"] != up["variant"])
+            act = {"id": "install_llama", "label": f"Update to {up['latest']}", "kind": "job", "variants": menu}
+            if not up["managed"]:
+                act["confirm"] = ("LLMDyno uses your own llama.cpp folder now. This downloads the newest release into "
+                                  "LLMDyno's data folder and switches to it; your folder is left as it is.")
+            out.append(_dep("llama_cpp_version", "llama.cpp version", "recommended", not up["outdated"],
+                            up["note"] if up["outdated"] else
+                            f"{up['version']} is current (newest: {up['latest']}, {up['behind']} builds newer)"
+                            if up["behind"] else f"{up['version']} is the newest release",
+                            [act] if up["outdated"] else [],
+                            "llama.cpp ships new builds every day. New model architectures and speed-ups arrive that "
+                            "way, so an old build may refuse a new model or run it slower. Runs record the build they "
+                            "used, so update between comparisons rather than in the middle of one.", group="local"))
     sb = images.image_exists(images.SANDBOX)
     out.append(_dep("sandbox_image", "Sandbox image", "required", bool(sb),
                     f"{images.SANDBOX} · {sb['size_bytes'] / 2**30:.1f} GB" if sb else "Not built (about 1.6 GB, 3-6 minutes)",

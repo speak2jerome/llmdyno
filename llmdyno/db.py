@@ -46,6 +46,8 @@ class Provider(Base):
     spent_usd: Mapped[float] = mapped_column(Float, default=0.0)
     models_cache: Mapped[list] = mapped_column(JSON, default=list)
     last_check: Mapped[dict] = mapped_column(JSON, default=dict)
+    # headers the proxy adds to every request besides the key: a workspace id, a gateway's routing header (schema 2)
+    headers: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[float] = mapped_column(Float, default=time.time)
 
 
@@ -197,8 +199,20 @@ def init(url=None):
 # The schema version lives in SQLite's own user_version field. A release that changes the schema bumps SCHEMA_VERSION
 # and adds MIGRATIONS[old] = fn(conn) to move a database from version old to old + 1; create_all() above already adds
 # new tables. A database written by a newer LLMDyno is refused rather than silently damaged.
-SCHEMA_VERSION = 1
-MIGRATIONS = {}
+SCHEMA_VERSION = 2
+
+
+def _add_column(table, column, ddl):
+    def step(conn):
+        cols = {r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()}
+        if column not in cols:                  # a new database already has it from create_all()
+            conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    return step
+
+
+MIGRATIONS = {
+    1: _add_column("providers", "headers", "JSON DEFAULT '{}'"),     # 0.7.0: providers' extra request headers
+}
 
 
 def _migrate(eng):

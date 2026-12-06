@@ -10,9 +10,20 @@ llmdyno serve --host 0.0.0.0
 ```
 
 The first time LLMDyno listens on anything other than 127.0.0.1 or localhost, it makes an access token and prints it.
-It is shown once, so keep it somewhere safe; later starts only remind you that one exists. `llmdyno token --rotate`
-makes a new one, and clients using the old one stop working at once. `llmdyno token` on its own makes a token if there
-is none yet.
+Later starts only remind you that one exists. To get at it again:
+
+| Command | Does |
+|---|---|
+| `llmdyno token` | Makes a token if there is none yet and prints it; otherwise says one exists. |
+| `llmdyno token --show` | Prints the existing token. |
+| `llmdyno token --link` | Prints a sign-in link for the running server, `http://192.168.1.20:8777/#token=…`, to open on a phone or turn into a QR code. A server listening on `0.0.0.0` gets this machine's LAN address in the link. |
+| `llmdyno token --rotate` | Makes a new token; clients using the old one stop working at once. |
+
+The token belongs to a data folder. Without `--data` or `LLMDYNO_DATA`, `llmdyno token` acts on the folder of the
+LLMDyno server running on this machine, so it prints the token that server checks even when the server was started
+with another folder. It says which folder it used. With several servers on different folders it lists them and asks
+for `--data`; with none running it uses the default folder and says so. Running servers are recorded in
+`~/.llmdyno/servers` (or `LLMDYNO_SERVERS_DIR`) while they run.
 
 Requests from the server's own machine need nothing, as always, as long as they address it as `localhost`,
 `127.0.0.1` or `[::1]`; opening `http://my-pc:8777` on the same machine counts as remote. Every other request to the
@@ -25,6 +36,35 @@ Without it the API answers 401. A browser request from a web page on another sit
 server's own machine, so the sites you visit can't use LLMDyno through your browser. The dashboard's own files (HTML, scripts, images) are served to anyone, because they
 hold no data. Changes made by remote clients (POST, PUT, PATCH and DELETE requests that were accepted) are logged to
 `<data>/logs/remote-requests.jsonl`, with the time, client address, method, path and status.
+
+### A trusted network
+
+On a home or lab network you control, the token can be more trouble than it is worth. `--trust` lets machines on
+the networks you name use LLMDyno without it, browsers included:
+
+```bash
+llmdyno serve --host 0.0.0.0 --trust 192.168.1.0/24       # one subnet
+llmdyno serve --host 0.0.0.0 --trust 10.0.0.5 --trust 10.0.0.6
+llmdyno serve --host 0.0.0.0 --trust private              # every private range (10/8, 172.16/12, 192.168/16, CGNAT, link-local, IPv6 ULA)
+```
+
+The same setting can come from the environment: `LLMDYNO_TRUSTED_NETWORKS=192.168.1.0/24,10.0.0.5` (or `private`).
+`--trust` needs `--host`, since on 127.0.0.1 nobody else can connect anyway, and refuses an address it can't parse.
+
+A request skips the token only when all of these hold:
+
+- it comes straight from an address on a trusted network. Requests that went through a proxy (`X-Forwarded-For`,
+  `Forwarded` or `X-Real-IP` present) still need the token, because the proxy's own address says nothing about the
+  real client;
+- its `Host` is an IP address, a loopback name, a single-label name (`gpu-box`), a name ending in `.local`, `.lan`,
+  `.home.arpa` or `.internal`, or one listed in `LLMDYNO_ALLOWED_HOSTS` (comma-separated). A public domain name is
+  refused, because a web page could point one at your server's address (DNS rebinding) and reach it from a browser on
+  your network;
+- for a browser, it comes from the dashboard itself: a page on another site is refused (403), as always.
+
+Changes made this way are logged in `remote-requests.jsonl` like any other remote change. Everyone on a trusted
+network can start plans, read transcripts and spend your API budgets, so trust only networks where you know every
+machine. Across anything else, keep the token.
 
 ### HTTPS and reverse proxies
 
@@ -87,8 +127,10 @@ A few calls behave differently:
   `Run.download()` and `Plan.swebench_predictions()` write local files.
 - **`Plan.open()` and `Results.open()`** open the server's dashboard with the token in the address, so you are signed in.
 
-API keys you pass, such as `cloud_model(api_key=...)` or `set_hf_token()`, are sent to the server and saved there
-(encrypted with DPAPI on a Windows server, in a file only its user can read on Linux and macOS). Note that
+API keys you pass, such as `cloud_model(api_key=...)` or `set_hf_token()`, are sent to the server and saved in its
+key store (DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux; see
+[Configuration](CONFIGURATION.md#secrets)). `session_keys()` refuses over remote mode, because it hands keys to the
+process it runs in. Note that
 `cloud_model()` also sends a key it finds in your local environment (`OPENAI_API_KEY`, …) each time it is called. No
 API call ever returns a key, and the access token is never returned either.
 
@@ -116,4 +158,5 @@ See [JavaScript and TypeScript](JAVASCRIPT.md).
 
 Open `http://gpu-box:8777`. The dashboard asks for the access token the first time ("Connect to this LLMDyno") and keeps
 it in that browser's local storage. A link with `#token=<token>` at the end signs in and removes the token from the
-address bar; that is what `results.open()` uses.
+address bar; that is what `results.open()` and `llmdyno token --link` give you. On a [trusted network](#a-trusted-network)
+the dashboard opens without asking.

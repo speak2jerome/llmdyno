@@ -59,7 +59,8 @@ llmdyno.setup(harnesses=["pi", "opencode"])   # sandbox + harness images, llama.
 `setup()` only does what is missing. It downloads several gigabytes the first time (Docker images, a llama.cpp build).
 Add `swebench=True` for the official SWE-bench harness and `polyglot=True` for the Aider polyglot toolchain image.
 `llama_cpp=True` picks the best llama.cpp build for this machine; pass a variant such as `"cuda-13"`, `"metal"`,
-`"vulkan"` or `"cpu"` to choose one, or `False` for cloud-only use. Docker must be running: on Windows and macOS
+`"vulkan"` or `"cpu"` to choose one, or `False` for cloud-only use. `setup()` leaves an installed llama.cpp alone;
+`llmdyno.update_llama_cpp()` installs the newest release and `llama_cpp_status()` says how far behind yours is. Docker must be running: on Windows and macOS
 `llmdyno.start_docker()` starts Docker Desktop, and `install_docker()` downloads and runs its installer.
 
 ## Models
@@ -81,9 +82,13 @@ ollama = llmdyno.cloud_model("custom", "qwen3-coder:30b", base_url="http://host.
 - **Keys**: `api_key=`, or the usual environment variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`,
   `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`, …; the full list is in
   [Configuration](CONFIGURATION.md#environment-variables)), or a key you saved in the app. A key you pass or that is
-  in the environment replaces the saved one. Keys are saved in the data folder (encrypted with DPAPI on Windows, in a
-  file only your user can read on Linux and macOS) and only ever reach LLMDyno's per-run proxy, never an agent
-  sandbox.
+  in the environment replaces the saved one. Keys are saved in the system's key store (DPAPI on Windows, the Keychain
+  on macOS, the Secret Service on Linux; see [Configuration](CONFIGURATION.md#secrets)) and only ever reach LLMDyno's
+  per-run proxy, never an agent sandbox. To keep keys out of LLMDyno's storage, hand them over for the process with
+  `with llmdyno.session_keys({"anthropic": key}): ...` (see [Building on LLMDyno](BUILDING_ON.md#keys)).
+- **Claude thinking**: models that refuse thinking budgets (Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5, Fable,
+  Mythos) get adaptive thinking, with `reasoning_effort` sent as the API's effort level. LLMDyno's proxy does this for
+  every harness; see [Building on LLMDyno](BUILDING_ON.md#the-run-proxy-and-claude).
 - **Spend**: `budget_usd` is the provider's hard cap, shared by every model of that provider (new providers start
   at $5); passing it again changes the cap. Spend accumulates across plans until you call
   `provider.reset_spend()`. `bench(budget_usd=…)` adds a cap for one plan. The proxy refuses requests once a cap is
@@ -158,7 +163,10 @@ p.models()
 p.spent_usd, p.budget_usd
 p.update(budget_usd=10); p.reset_spend()
 p.set_key("sk-..."); p.remove_key(); p.delete()
+p.cloud_model("claude-opus-5-5", reasoning_effort="high")   # a profile on this provider (not a new one)
 llmdyno.add_provider("custom", base_url="http://localhost:8000/v1", name="vLLM box")
+llmdyno.add_provider("anthropic", name="Work", headers={"anthropic-workspace": "ws_..."})   # sent on every request
+p.update(headers={"X-Route": "eu"})                 # replaces them; {} removes them
 llmdyno.list_providers(); llmdyno.vendors()
 llmdyno.lookup_price("anthropic", "claude-sonnet-5-5")   # per 1M tokens, from OpenRouter's catalog
 ```
@@ -360,10 +368,14 @@ s.update(cloud_concurrency=4, electricity_usd_per_kwh=0.30)
 llmdyno.set_hf_token("hf_..."); llmdyno.remove_hf_token()
 
 llmdyno.specs(); llmdyno.gpu_usage()
+llmdyno.machine()                                # a stable summary: OS, CPU, RAM, GPUs, Docker (summary_version 1)
+llmdyno.paths()                                  # data folder, run proxy script, llama.cpp, ports, harness images
 llmdyno.list_jobs(active=True); llmdyno.job(job_id).wait(); llmdyno.clear_jobs()
 llmdyno.active_work(); llmdyno.panic()           # the red button: stop everything
 llmdyno.cleanup()                                # remove containers left by crashed runs
 llmdyno.start_docker(); llmdyno.repair_docker(); llmdyno.use_llama_cpp("D:/llama.cpp")
+llmdyno.llama_cpp_status()                      # your build, the newest, how many builds behind
+llmdyno.update_llama_cpp()                      # install the newest release and switch to it
 ```
 
 ## Command line
@@ -396,6 +408,20 @@ Some things differ between the two:
   `--api-token` instead), `inspect_task()` and `import_inspect_samples()` (they take and return Inspect objects),
   `Settings.update()`, and the methods of `Results` and `Transcript` other than the views `--view` and `--export`
   give (`to_pandas()`, `plot`, `log_to_mlflow()`, `push_to_hub()`, …).
+
+## Running a profile your own way
+
+An application that schedules its own agents can still use LLMDyno's profiles, run proxy and harnesses:
+`Profile.launch_spec(harness)` returns the llama-server command line for a local profile, the run proxy's script and
+environment, and the harness's files, environment and commands, built from the code a benchmark run uses.
+
+```python
+spec = llmdyno.profile("Qwen 27B 48k").launch_spec("pi", proxy="myapp-llm", session_id="chat-42")
+spec["local"]["server"]["args"], spec["proxy"]["env"], spec["harness"]["command_first"]
+```
+
+The key table and the rest of the contract for applications built on LLMDyno are in
+[Building on LLMDyno](BUILDING_ON.md).
 
 ## Integrations and remote mode
 
@@ -453,7 +479,11 @@ with, so an error means the same thing from Python and over REST.
 | `profile_defaults(kind, model=)` | dict |
 | `search_models(query)`, `repo_info(repo)`, `estimate(repo, quant, ...)`, `recommended_models()` | lists and dicts |
 | `download_model(repo, quant)`, `model(name)`, `list_models()`, `import_models(folder)` | `Model` |
-| `provider(name)`, `list_providers()`, `add_provider(vendor, ...)` | `Provider` |
+| `provider(name)`, `list_providers()`, `add_provider(vendor, ..., headers=)` | `Provider` (`.cloud_model(model)` gives a `Profile`) |
+| `Profile.launch_spec(harness)` | how to run the profile yourself (dict, `spec_version` 1) |
+| `paths()`, `machine()` | dicts |
+| `session_keys({provider: key})` | a context manager; keys last for the process |
+| `API_VERSION` | the public API's version, `"1.0"` |
 | `vendors()`, `lookup_price(vendor, model)` | lists and dicts |
 | `harness(id)`, `list_harnesses()`, `add_harness(manifest)` | `Harness` |
 | `list_benchmarks()`, `list_suites()`, `import_catalog()` | lists and dicts |
@@ -474,7 +504,7 @@ with, so an error means the same thing from Python and over REST.
 | `specs()`, `gpu_usage()`, `active_work()`, `panic()`, `cleanup()` | dicts, counts |
 | `list_jobs()`, `job(id)`, `clear_jobs()` | `Job` (`.status`, `.progress`, `.log`, `.wait()`, `.cancel()`) |
 | `start_docker()`, `repair_docker()` | a message |
-| `install_docker()`, `use_llama_cpp(path)` | dicts |
+| `install_docker()`, `use_llama_cpp(path)`, `llama_cpp_status()`, `update_llama_cpp(variant=None)` | dicts |
 | `watch(plan or run or job, transcript=False)` | iterator of `Event` |
 | `python_harness("module:function", requirements=[...])` | `Harness` |
 | `node_harness("agent.ts:run", packages=[...])` | `Harness` |
@@ -493,13 +523,20 @@ The objects that stand for something stored (`Profile`, `Model`, `Provider`, `Ha
 
 ## API stability
 
-LLMDyno follows [Semantic Versioning](https://semver.org). Everything in `llmdyno.__all__` (and the methods of the
-objects it returns) is the public API; modules and names that start with an underscore, and everything under
-`llmdyno.services`, `llmdyno.api` and the engine packages, are internal.
+Everything in `llmdyno.__all__` (and the methods and properties of the objects it returns) is the public API; modules
+and names that start with an underscore, and everything under `llmdyno.services`, `llmdyno.api`, `llmdyno.secrets`
+and the engine packages, are internal.
 
-- Until 1.0, a minor release (0.5 → 0.6) may change the public API; the CHANGELOG says what changed and how to adapt.
-- From 1.0, a public name is only removed or changed incompatibly in a major release. It is deprecated first: it keeps
-  working for at least one minor release and warns (`DeprecationWarning`) with what to use instead.
+The public API has its own version, `llmdyno.API_VERSION` (`"1.0"` since LLMDyno 0.7), separate from the package's:
+
+- its **minor** part goes up when something is added;
+- its **major** part goes up only when something is removed or changes in a way that can break a caller, and only
+  after the old form has been deprecated (it keeps working and warns with `DeprecationWarning`) for at least one minor
+  release of LLMDyno.
+
+`tests/test_public_api.py` compares every public name and signature with a saved snapshot, so the API can't change by
+accident. Programs built on LLMDyno can check the major part at start-up; see
+[Building on LLMDyno](BUILDING_ON.md#what-is-stable).
 - Results stay comparable: a result records the LLMDyno version that computed its scores, and scoring changes are
   listed in the CHANGELOG.
 - The web API follows the library: each route has a library call (`tests/test_parity.py`), so a route changes when its

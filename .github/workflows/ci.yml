@@ -48,6 +48,22 @@ jobs:
       - name: Platform detection
         run: python scripts/platform_probe.py
 
+  oldest-deps:
+    # The dependencies are ranges so LLMDyno fits next to an application's own packages. The jobs above get the
+    # newest versions; this one installs the oldest each range allows, so both ends stay tested.
+    name: Oldest supported dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the lowest allowed versions
+        run: uv pip install --system --resolution lowest-direct -e ".[dev]"
+      - name: Test
+        run: python -m pytest -q
+
   extras:
     name: Integrations, typing, notebooks, docs
     runs-on: ubuntu-latest

@@ -115,6 +115,7 @@ out under the `next` tag, so `npm install llmdyno` keeps getting the latest rele
 | Job | Where | What |
 |---|---|---|
 | Python | Ubuntu and Windows × Python 3.11, 3.12 and 3.13; macOS, Ubuntu ARM64 and Windows ARM64 (allowed to fail) on 3.12 | `ruff check`, `pytest`, `llmdyno --version`, `scripts/platform_probe.py` |
+| Oldest supported dependencies | Ubuntu, Python 3.11 | `pytest` with the lowest version of every dependency range (`uv pip install --resolution lowest-direct`); the jobs above get the newest |
 | Integrations, typing, notebooks, docs | Ubuntu, Python 3.12, every extra | `pytest` with the integrations, `pyright`, the example notebooks with nbmake, `mkdocs build --strict`, `python -m build` and `twine check` |
 | JavaScript | Node 22 and 24 | `gen_js_client.py --check`, type check, build, unit tests, live tests against a running server, installing the packed package and a dry run of `npx llmdyno` |
 | Frontend | Node 22 | `tsc`, `npm run build` |

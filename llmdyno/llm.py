@@ -10,8 +10,9 @@ import time
 
 import httpx
 
-from . import config, db, secrets
+from . import config, db
 from .providers import registry as providers
+from .proxy import anthropic_compat
 
 _lock = threading.Lock()
 
@@ -106,8 +107,9 @@ def target(profile, provider):
     base = (vendor.get("styles") or {}).get(style) or provider["base_url"]
     if provider["vendor"] == "custom":
         base = provider["base_url"]
-    key = secrets.get(providers.secret_name(provider["id"]))
-    return providers.host_url(base), style, profile["remote_model"], providers.auth_headers(style, key)
+    key = providers.provider_key(provider)
+    return (providers.host_url(base), style, profile["remote_model"],
+            {**providers.auth_headers(style, key), **(provider.get("headers") or {})})
 
 
 def complete(profile, provider, prompt, max_tokens=12000, json_mode=True, tools=None, system=None, timeout=900):
@@ -120,13 +122,22 @@ def complete(profile, provider, prompt, max_tokens=12000, json_mode=True, tools=
         body = {"model": model, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]}
         if system:
             body["system"] = system
-        if effort:
+        # current Claude models refuse thinking budgets: they think adaptively, steered by output_config.effort
+        from .providers import capabilities
+        adaptive = capabilities.anthropic_thinking(base, model, headers=headers)["adaptive"] if effort else None
+        if effort and adaptive:
+            body["thinking"] = {"type": "adaptive"}
+            body["output_config"] = {"effort": anthropic_compat.effort_for(effort) or "medium"}
+        elif effort:
             budget = {"minimal": 1024, "low": 2048, "medium": 6000, "high": 12000, "max": 24000}.get(effort, 4000)
             body["thinking"] = {"type": "enabled", "budget_tokens": min(budget, max_tokens - 1024)}
         if tools:
             body["tools"] = [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]} for t in tools]
         url = base.rstrip("/") + ("/messages" if base.rstrip("/").endswith("/v1") else "/v1/messages")
         r = httpx.post(url, json=body, headers=headers, timeout=timeout)
+        if r.status_code == 400 and anthropic_compat.repair(body, r.text, {}, set(), effort_added=bool(adaptive),
+                                                                   effort=effort):
+            r = httpx.post(url, json=body, headers=headers, timeout=timeout)     # one retry with the request repaired
         _raise(r)
         d = r.json()
         text = "".join(c.get("text", "") for c in d.get("content", []) if c.get("type") == "text")

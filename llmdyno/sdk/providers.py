@@ -67,13 +67,25 @@ class Provider(Handle):
 
     @covers("PATCH /api/providers/{pid}")
     def update(self, *, name: str | None = None, budget_usd: float | None = None, api_style: str | None = None,
-               base_url: str | None = None) -> "Provider":
+               base_url: str | None = None, headers: dict[str, str] | None = None) -> "Provider":
         """Rename, change the budget (USD, a hard cap), the API style ("openai-chat", "openai-responses",
-        "anthropic", …) or the base URL."""
+        "anthropic", …), the base URL, or the extra headers sent with every request (replaced as a whole; {} clears
+        them; never the key itself)."""
         body = {k: v for k, v in (("name", name), ("budget_usd", budget_usd), ("api_style", api_style),
-                                  ("base_url", base_url)) if v is not None}
+                                  ("base_url", base_url), ("headers", headers)) if v is not None}
         self._d = call("providers.patch_provider", pid=self.id, body=body)
         return self
+
+    @covers("POST /api/profiles")
+    def cloud_model(self, model: str, *, name: str | None = None, pricing: Union[str, dict[str, Any], None] = "auto",
+                    **params: Any) -> Any:
+        """A profile for one of this provider's models, using its endpoint, key, budget and headers as they are,
+        e.g. provider("Work Anthropic").cloud_model("claude-sonnet-5-5", reasoning_effort="high"). Like
+        cloud_model(), calling it again with the same arguments returns the same profile. Settings: ctx,
+        max_output_tokens, reasoning_effort, temperature, top_p, extra_body."""
+        from .profiles import cloud_profile_on
+        v = next((x for x in call("providers.list_vendors") if x["id"] == self.vendor), {"name": self.name})
+        return cloud_profile_on(self.refresh().to_dict(), v, model, name, pricing, params)
 
     @covers("PUT /api/providers/{pid}/key")
     def set_key(self, api_key: str) -> "Provider":
@@ -127,11 +139,13 @@ def provider(name_or_id: Union[str, Provider]) -> Provider:
 
 @covers("POST /api/providers")
 def add_provider(vendor: str, *, api_key: str | None = None, name: str | None = None, base_url: str | None = None,
-                 api_style: str | None = None, budget_usd: float = 5.0) -> Provider:
+                 api_style: str | None = None, budget_usd: float = 5.0,
+                 headers: dict[str, str] | None = None) -> Provider:
     """Add a provider account. vendor is one of vendors() ("custom" for any OpenAI-compatible endpoint, which
-    needs base_url). cloud_model() does this for you when no provider of that vendor exists yet."""
+    needs base_url). headers are sent with every request besides the key (a workspace id, a gateway's routing
+    header). cloud_model() does this for you when no provider of that vendor exists yet."""
     body = {"vendor": vendor, "api_key": api_key, "name": name, "base_url": base_url, "api_style": api_style,
-            "budget_usd": budget_usd}
+            "budget_usd": budget_usd, "headers": headers}
     return Provider(call("providers.create_provider", body={k: v for k, v in body.items() if v is not None}))
 
 

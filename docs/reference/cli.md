@@ -33,6 +33,7 @@ llmdyno serve [options]
 | `--host` | text | `127.0.0.1` | address to listen on; anything but 127.0.0.1 or localhost lets other machines in, and they need the access token (llmdyno token) |
 | `--port` | integer |  | port (default: the port setting, 8777) |
 | `--open` | flag |  | open the browser |
+| `--trust` | text |  | let machines on this network use LLMDyno without the token (192.168.1.0/24, 10.0.0.5, or 'private' for every private range); repeatable; needs --host |
 
 ### `llmdyno doctor`
 
@@ -70,7 +71,7 @@ llmdyno ci [options]
 
 ### `llmdyno token`
 
-Print the API token remote clients and browsers must present. It is shown when it is made; --rotate replaces it (the old one stops working at once).
+Print the API token remote clients and browsers must present. It is printed when it is made; --show prints an existing one, --link a sign-in link, and --rotate replaces it (the old one stops working at once). Without --data or LLMDYNO_DATA it acts on the data folder of the LLMDyno server running on this machine, if there is one.
 
 ```text
 llmdyno token [options]
@@ -79,6 +80,8 @@ llmdyno token [options]
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `--rotate` | flag |  | make a new token |
+| `--show` | flag |  | print the token even if it already exists |
+| `--link` | flag |  | print a sign-in link for the running server (the token after #, for a browser or a QR code) |
 
 ## Library calls
 
@@ -151,6 +154,21 @@ llmdyno list-jobs [options]
 | `--kind` | text |  |
 | `--limit` | integer | `100` |
 
+#### `llmdyno llama-cpp-status`
+
+How the llama.cpp in use compares with the newest release: version and build, latest and latest_build,
+behind (builds), outdated (200 builds or more behind, about a week), managed (installed by LLMDyno rather than
+your own folder), the variant an update installs, and a note. The newest release is asked of GitHub at most every
+six hours; refresh=True asks now.
+
+```text
+llmdyno llama-cpp-status [options]
+```
+
+| Argument | Type | Default |
+|---|---|---|
+| `--refresh` / `--no-refresh` | flag | `--no-refresh` |
+
 #### `llmdyno panic`
 
 Stop everything at once (the red button): cancels every job and plan, kills LLMDyno's containers and the
@@ -196,6 +214,23 @@ Start Docker Desktop (Windows and macOS); it takes about a minute to come up.
 ```text
 llmdyno start-docker
 ```
+
+#### `llmdyno update-llama-cpp`
+
+Install the newest llama.cpp release and switch to it, keeping the previous LLMDyno-installed build to go back
+to (older ones are deleted). variant picks the build ("cuda-13", "metal", "vulkan", "cpu", …); by default the one
+in use, or the best for this machine if you pointed LLMDyno at your own folder (which is left as it is). Does
+nothing when the build in use is already the newest, unless force=True. Refused while a local model is loaded.
+Returns llama_cpp_status() afterwards.
+
+```text
+llmdyno update-llama-cpp [options]
+```
+
+| Argument | Type | Default |
+|---|---|---|
+| `--variant` | text |  |
+| `--force` / `--no-force` | flag | `--no-force` |
 
 #### `llmdyno use-llama-cpp`
 
@@ -401,7 +436,8 @@ llmdyno search-models QUERY [options]
 #### `llmdyno add-provider`
 
 Add a provider account. vendor is one of vendors() ("custom" for any OpenAI-compatible endpoint, which
-needs base_url). cloud_model() does this for you when no provider of that vendor exists yet.
+needs base_url). headers are sent with every request besides the key (a workspace id, a gateway's routing
+header). cloud_model() does this for you when no provider of that vendor exists yet.
 
 ```text
 llmdyno add-provider VENDOR [options]
@@ -415,6 +451,7 @@ llmdyno add-provider VENDOR [options]
 | `--base-url` | text |  |
 | `--api-style` | text |  |
 | `--budget-usd` | number | `5.0` |
+| `--headers` | JSON |  |
 
 #### `llmdyno list-providers`
 
@@ -1092,6 +1129,33 @@ llmdyno compare-results CURRENT BASELINE [options]
 | `--max-drop` | number | `2.0` |
 | `--allow-missing` / `--no-allow-missing` | flag | `--no-allow-missing` |
 
+### Building on LLMDyno
+
+#### `llmdyno machine`
+
+This machine in a stable shape (summary_version 1): os {name, family, arch, supported}, cpu {name, cores,
+threads, avx2, neon}, ram_gb, ram_free_gb, gpus [{name, vendor, backend, vram_gb, vram_free_gb, bandwidth_gbs,
+unified_memory, driver}], primary_gpu, docker {installed, running, version, buildx} and notes. specs() has
+everything LLMDyno detects, in a shape that may grow.
+
+```text
+llmdyno machine [options]
+```
+
+| Argument | Type | Default |
+|---|---|---|
+| `--refresh` / `--no-refresh` | flag | `--no-refresh` |
+
+#### `llmdyno paths`
+
+Where this LLMDyno keeps things: data_dir, models_dir, runs_dir, the run proxy (proxy_dir, proxy_script), the
+installed llama.cpp (llama_cpp), the ports (port, llama_port), the sandbox image, and each built-in harness with
+its image; plus llmdyno_version and api_version.
+
+```text
+llmdyno paths
+```
+
 ## Objects
 
 Commands for one object, by id (or by name, where names are unique). `show` prints everything about it; the other actions are its methods.
@@ -1107,6 +1171,7 @@ A model plus the settings it is benchmarked with (the app's "LLM profile").
 | [`delete`](#llmdyno-profile-delete) | Delete the profile. |
 | [`duplicate`](#llmdyno-profile-duplicate) | A copy ("<name> (copy)" unless you name it), optionally with changed settings. |
 | [`export`](#llmdyno-profile-export) | The profile as a shareable file (settings, pricing and which model or vendor, never keys); written to path if given. |
+| [`launch-spec`](#llmdyno-profile-launch-spec) | Everything needed to run this profile with a harness outside LLMDyno's own runner, from the same code a benchmark run uses (a stable, versioned shape: see spec_version and docs/BUILDING_ON.md): - local: the llama-server command line (local.server.args), its host and port, and the model file; - proxy: the run proxy's script and the environment to start it with (upstream, API style, prices, budget ledgers, extra headers, and for Claude models whether thinking is adaptive and at what effort); - harness: its image, the files to write into its home folder, its environment and its first and continuing commands, pointed at the proxy alias given here. |
 | [`test`](#llmdyno-profile-test) | Quick test (about 20 s locally): loads the model, measures speed and VRAM, and checks tool calling. |
 | [`update`](#llmdyno-profile-update) | Change settings, e.g. update(ctx=32768, cache_k="q4_0") or update(reasoning_effort="high"), and the name, notes, tags, pricing ({"input", "output", "cached"} USD per 1M tokens) or a cloud profile's model. |
 
@@ -1176,6 +1241,33 @@ llmdyno profile export ID [options]
 |---|---|---|---|
 | `ID` | positional, text |  | the profile's id or name |
 | `--path` | text |  |  |
+
+#### `llmdyno profile launch-spec`
+
+Everything needed to run this profile with a harness outside LLMDyno's own runner, from the same code a
+benchmark run uses (a stable, versioned shape: see spec_version and docs/BUILDING_ON.md):
+
+- local: the llama-server command line (local.server.args), its host and port, and the model file;
+- proxy: the run proxy's script and the environment to start it with (upstream, API style, prices, budget
+  ledgers, extra headers, and for Claude models whether thinking is adaptive and at what effort);
+- harness: its image, the files to write into its home folder, its environment and its first and
+  continuing commands, pointed at the proxy alias given here.
+
+include_key=True adds the provider's API key as proxy.key. It works only in-process: over remote mode it
+raises ForbiddenError, because the web API never returns keys.
+
+```text
+llmdyno profile launch-spec ID [options]
+```
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `ID` | positional, text |  | the profile's id or name |
+| `--harness` | text | `pi` |  |
+| `--proxy` | text | `llmdyno-proxy` |  |
+| `--session-id` | text | `llmdyno` |  |
+| `--port` | integer |  |  |
+| `--include-key` / `--no-include-key` | flag | `--no-include-key` |  |
 
 #### `llmdyno profile test`
 
@@ -1306,13 +1398,14 @@ A cloud provider account: vendor, endpoint, API key (kept in the data folder's s
 | Action | What it does |
 |---|---|
 | [`show`](#llmdyno-provider-show) | everything about one provider |
+| [`cloud-model`](#llmdyno-provider-cloud-model) | A profile for one of this provider's models, using its endpoint, key, budget and headers as they are, e.g. provider("Work Anthropic").cloud_model("claude-sonnet-5-5", reasoning_effort="high"). |
 | [`delete`](#llmdyno-provider-delete) | Remove the provider and its key (refused while profiles use it). |
 | [`models`](#llmdyno-provider-models) | Model ids this provider offers (from the last connection test; refresh=True tests again). |
 | [`remove-key`](#llmdyno-provider-remove-key) | Delete the provider's saved API key. |
 | [`reset-spend`](#llmdyno-provider-reset-spend) | Start counting spend against the budget from zero again. |
 | [`set-key`](#llmdyno-provider-set-key) | Save a new API key for this provider. |
 | [`test`](#llmdyno-provider-test) | Check the key and endpoint by listing models: {"ok", "error", "models", "latency_ms"}. |
-| [`update`](#llmdyno-provider-update) | Rename, change the budget (USD, a hard cap), the API style ("openai-chat", "openai-responses", "anthropic", …) or the base URL. |
+| [`update`](#llmdyno-provider-update) | Rename, change the budget (USD, a hard cap), the API style ("openai-chat", "openai-responses", "anthropic", …), the base URL, or the extra headers sent with every request (replaced as a whole; {} clears them; never the key itself). |
 
 #### `llmdyno provider show`
 
@@ -1325,6 +1418,25 @@ llmdyno provider show ID
 | Argument | Type | Default |
 |---|---|---|
 | `ID` | positional, text |  |
+
+#### `llmdyno provider cloud-model`
+
+A profile for one of this provider's models, using its endpoint, key, budget and headers as they are,
+e.g. provider("Work Anthropic").cloud_model("claude-sonnet-5-5", reasoning_effort="high"). Like
+cloud_model(), calling it again with the same arguments returns the same profile. Settings: ctx,
+max_output_tokens, reasoning_effort, temperature, top_p, extra_body.
+
+```text
+llmdyno provider cloud-model ID MODEL [options]
+```
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `ID` | positional, text |  | the provider's id or name |
+| `MODEL` | positional, text |  |  |
+| `--name` | text |  |  |
+| `--pricing` | JSON | `auto` |  |
+| `--set KEY=VALUE` | text, repeatable |  | a setting; the value is read as JSON when it parses |
 
 #### `llmdyno provider delete`
 
@@ -1403,7 +1515,8 @@ llmdyno provider test ID
 #### `llmdyno provider update`
 
 Rename, change the budget (USD, a hard cap), the API style ("openai-chat", "openai-responses",
-"anthropic", …) or the base URL.
+"anthropic", …), the base URL, or the extra headers sent with every request (replaced as a whole; {} clears
+them; never the key itself).
 
 ```text
 llmdyno provider update ID [options]
@@ -1416,6 +1529,7 @@ llmdyno provider update ID [options]
 | `--budget-usd` | number |  |  |
 | `--api-style` | text |  |  |
 | `--base-url` | text |  |  |
+| `--headers` | JSON |  |  |
 
 ### `llmdyno harness`
 

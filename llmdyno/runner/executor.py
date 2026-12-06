@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .. import __version__, config, db, events, jobs, memory, profiles, secrets
+from .. import __version__, config, db, events, jobs, memory, profiles
 from ..benchmarks import envs
 from ..benchmarks import registry as benches
 from ..harnesses import catalog, images, runtime
@@ -70,8 +70,29 @@ def endpoint(profile, model, provider, harness):
         raise ValueError(f"{harness.name} speaks {', '.join(harness.apis)}; {provider['name']} offers "
                          f"{', '.join(styles)}")
     url = styles[style] or provider["base_url"]
-    key = secrets.get(providers.secret_name(provider["id"]))
+    key = providers.provider_key(provider)
     return url, style, profile["remote_model"], key
+
+
+def provider_headers(provider):
+    """Headers the proxy adds to every request besides the key: the provider's own (a workspace id, a gateway's
+    routing header) and, for OpenRouter, the app's name."""
+    if not provider:
+        return {}
+    out = {"HTTP-Referer": "https://github.com/speak2jerome/llmdyno", "X-Title": "LLMDyno"}         if provider["vendor"] == "openrouter" else {}
+    return {**out, **(provider.get("headers") or {})}
+
+
+def thinking_settings(profile, provider, style, upstream, model_name, key):
+    """(thinking, effort) for the run proxy. For an Anthropic-style model that refuses thinking budgets, thinking is
+    "adaptive" and the proxy rewrites what the harness sends; effort is the profile's reasoning effort, which the proxy
+    sends as output_config.effort. Nothing for local models or other API styles."""
+    if profile["kind"] == "local" or style != "anthropic":
+        return None, None
+    from ..providers import capabilities
+    caps = capabilities.anthropic_thinking(upstream, model_name, key, provider_headers(provider))
+    thinking = {True: "adaptive", False: "budget"}.get(caps["adaptive"])
+    return thinking, (profile["params"].get("reasoning_effort") if caps.get("effort", True) else None)
 
 
 def run_ctx(profile, harness_style, model_name, proxy_alias, session_id):
@@ -131,6 +152,7 @@ def preflight(plan_spec):
         items += env_preflight(env_benches, harness_list, block)
     est_minutes, est_cost = 0.0, 0.0
     per_profile = []
+    llama_checked = False
     for pid in plan_spec["profile_ids"]:
         try:
             prof, model, prov = load_profile(pid)
@@ -151,9 +173,19 @@ def preflight(plan_spec):
         if prof["kind"] == "local":
             if not llamacpp.installed()["installed"]:
                 block.append({"level": "danger", "text": "llama.cpp is not installed (Setup page)."})
+            elif not llama_checked:
+                llama_checked = True
+                up = llamacpp.update_status()
+                if up["outdated"]:
+                    items.append({"level": "warning", "text": f"{up['note']} Update it on the Setup page "
+                                  "(llmdyno update-llama-cpp) before this plan if you want results for current "
+                                  "llama.cpp; every run records the build it used."})
             if not model or model["status"] != "ready":
                 block.append({"level": "danger", "text": f"{prof['name']}: model file is not downloaded."})
             else:
+                support = llamacpp.arch_support(model["meta"])
+                if support["supported"] is False:
+                    block.append({"level": "danger", "text": f"{prof['name']}: {support['note']}", "profile_id": pid})
                 chk = memory.check(model["meta"], prof["params"], spec_info, fit=prof.get("fit", {}).get("raw"),
                                    os_name="nt" if sysspecs.IS_WIN else "posix", benchmarks=bl)
                 row["memory"] = {"verdict": chk["verdict"], "headroom_mib": chk["headroom_mib"],
@@ -167,7 +199,7 @@ def preflight(plan_spec):
             for b in bl:
                 row["minutes"] += (b.get("expected_minutes") or {}).get("local", 5) * factor * iters * n_h if model else 0
         else:
-            key_ok = bool(prov) and (prov["vendor"] in providers.KEYLESS or secrets.has(providers.secret_name(prov["id"])))
+            key_ok = bool(prov) and (prov["vendor"] in providers.KEYLESS or bool(providers.provider_key(prov)))
             if not key_ok:
                 block.append({"level": "danger", "text": f"{prof['name']}: no API key for {prov['name'] if prov else 'its provider'}."})
             price = prof.get("pricing") or {}
@@ -389,6 +421,9 @@ def execute_run(run_id, plan, prof, model, prov, gpu_sampler=None, cancel_event=
                               "instance_id": (bench.get("swebench") or {}).get("instance_id"),
                               "env_image": (env_spec or {}).get("image")},
                 "llmdyno_version": __version__}
+    if prof["kind"] == "local":
+        inst = llamacpp.installed()             # results move with llama.cpp builds, so say which one ran
+        snapshot["llama_cpp"] = {"version": inst["version"], "build": inst["build"], "backend": inst["backend"]}
     _set_run(run_id, status="running", started_at=time.time(), dir=str(run_dir), snapshot=snapshot, error="",
              stage="setup")
     upstream, style, model_name, key = endpoint(prof, model, prov, harness)
@@ -412,11 +447,10 @@ def execute_run(run_id, plan, prof, model, prov, gpu_sampler=None, cancel_event=
             ledgers.append({"name": f"provider_{prov['id']}", "budget": prov["budget_usd"]})
             if plan["options"].get("budget_usd"):
                 ledgers.append({"name": f"plan_{plan['id']}", "budget": plan["options"]["budget_usd"]})
+        thinking, effort = thinking_settings(prof, prov, style, upstream, model_name, key)
         sandbox.start_proxy(proxy, run_dir, upstream, style, key=key, compat_local=prof["kind"] == "local",
                             prices=prof.get("pricing") if prof["kind"] != "local" else None,
-                            ledgers=ledgers,
-                            extra_headers={"HTTP-Referer": "https://github.com/speak2jerome/llmdyno", "X-Title": "LLMDyno"}
-                            if prov and prov["vendor"] == "openrouter" else None)
+                            ledgers=ledgers, extra_headers=provider_headers(prov), thinking=thinking, effort=effort)
         rc = run_ctx(prof, style, model_name, proxy, session_id=f"bench-{run_id[-8:]}")
         for rel, content in harness.files(rc).items():
             f = run_dir / "home" / rel

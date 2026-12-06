@@ -184,6 +184,9 @@ From a clone, `git pull` and run the setup script again. Your data folder is upg
 opens it; a folder that a newer version has written is refused by an older one, so don't downgrade without a backup.
 When a new version updates a harness, its image shows as not built on the Harnesses page until you build it again.
 
+llama.cpp updates separately, since it ships new builds every day: the Setup page offers "Update to …" once yours is
+about a week behind, or run `llmdyno update-llama-cpp`.
+
 ## Uninstalling
 
 ```bash

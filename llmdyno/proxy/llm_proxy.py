@@ -8,7 +8,10 @@
 * Writes a harness-neutral transcript to $TRANSCRIPT: new conversation messages per request plus streamed deltas,
   so the UI can show thinking, text, tool calls and tool results for any harness.
 
-Understands OpenAI Chat Completions, the OpenAI Responses API and the Anthropic Messages API.
+Understands OpenAI Chat Completions, the OpenAI Responses API and the Anthropic Messages API. Anthropic requests are
+kept acceptable to the model (anthropic_compat.py): thinking budgets become adaptive thinking for models that refuse
+budgets, the profile's effort goes to output_config.effort, and a 400 about a thinking block whose history changed is
+repaired and sent once more.
 """
 import glob
 import hashlib
@@ -18,7 +21,11 @@ import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
 from urllib.parse import urlsplit
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import anthropic_compat as compat  # noqa: E402 - next to this file (in /app inside the proxy container)
 
 UPSTREAM = urlsplit(os.environ.get("UPSTREAM", "http://host.docker.internal:18180"))
 API_STYLE = os.environ.get("API_STYLE", "openai-chat")
@@ -33,6 +40,11 @@ PRICE = {k: float(os.environ.get(f"PRICE_{k.upper()}", "0") or 0) for k in ("inp
 INJECT_USAGE = os.environ.get("INJECT_STREAM_USAGE", "1") == "1"
 EXTRA_HEADERS = json.loads(os.environ.get("EXTRA_HEADERS", "{}") or "{}")
 COMPAT_LOCAL = os.environ.get("COMPAT_LOCAL", "0") == "1"
+# "adaptive": the model refuses thinking budgets (decided on the host from the provider's Models API); "" unknown
+ANTHROPIC_THINKING = os.environ.get("ANTHROPIC_THINKING", "")
+EFFORT = os.environ.get("EFFORT", "")
+_learned = {}                 # what 400s taught about this upstream model (one proxy serves one model)
+_bad_signatures = set()       # thinking blocks the API refused once: stripped from later requests up front
 HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization",
        "proxy-authenticate", "content-length", "host", "accept-encoding"}
 MODEL_PATHS = ("/chat/completions", "/responses", "/messages")
@@ -491,6 +503,13 @@ class Handler(BaseHTTPRequestHandler):
             rec.update(info)
             if req is not None:
                 changed = COMPAT_LOCAL and compat_local(style, req)
+                if style == "anthropic":
+                    with _lock:
+                        fixes = compat.rewrite(req, ANTHROPIC_THINKING == "adaptive" or None, EFFORT, _learned,
+                                               _bad_signatures)
+                    if fixes:
+                        rec["rewritten"] = fixes
+                        changed = True
                 if INJECT_USAGE and style == "openai-chat" and req.get("stream") and "stream_options" not in req:
                     req["stream_options"] = {"include_usage": True}
                     changed = True
@@ -517,11 +536,28 @@ class Handler(BaseHTTPRequestHandler):
             path = path[3:]
         path = base + path
         Conn = http.client.HTTPSConnection if UPSTREAM.scheme == "https" else http.client.HTTPConnection
-        conn = Conn(UPSTREAM.hostname, UPSTREAM.port, timeout=IDLE_TIMEOUT)
+
+        def send(data):
+            c = Conn(UPSTREAM.hostname, UPSTREAM.port, timeout=IDLE_TIMEOUT)
+            headers["Content-Length"] = str(len(data))
+            c.request(self.command, path, body=data or None, headers=headers)
+            return c, c.getresponse()
+
+        pending = b""          # an error body read to decide on a repair, still to be passed on
         try:
-            headers["Content-Length"] = str(len(body))
-            conn.request(self.command, path, body=body or None, headers=headers)
-            resp = conn.getresponse()
+            conn, resp = send(body)
+            if is_model and style == "anthropic" and req is not None and resp.status == 400:
+                pending = resp.read()
+                with _lock:
+                    fix = compat.repair(req, pending.decode("utf-8", "replace"), _learned, _bad_signatures,
+                                        effort_added=bool(_learned.get("effort_added")), effort=EFFORT)
+                if fix:                       # one retry with the repaired request; its answer goes to the agent
+                    rec["repaired"] = fix
+                    tlog({"t": time.time(), "seq": seq, "ev": "note", "text": f"request repaired and resent: {fix}"})
+                    conn.close()
+                    body = json.dumps(req).encode()
+                    conn, resp = send(body)
+                    pending = b""
         except Exception as e:  # noqa: BLE001
             log({**rec, "error": str(e)})
             self._reply_json(502, {"error": {"message": f"upstream error: {e}"}})
@@ -540,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
         sse = "event-stream" in ctype
         try:
             while True:
-                chunk = resp.read1(65536)
+                chunk, pending = (pending, b"") if pending else (resp.read1(65536), b"")
                 if not chunk:
                     break
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))

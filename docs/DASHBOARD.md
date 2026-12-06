@@ -50,6 +50,11 @@ crashed runs.
       install command. When Docker Desktop fails to start because of stale socket folders, "Fix Docker Desktop
       start-up" moves them aside (images and settings are untouched); avoid Docker's "Reset to factory defaults".
     - **Docker memory**: at least 8 GB is recommended, with how to raise the limit.
+    - **Docker buildx**: shown only when Docker has no buildx plugin (Homebrew's `docker`, some Linux packages).
+      Images still build without it, more slowly; the row says how to install it.
+    - **Key storage**: where API keys are kept (DPAPI, the Keychain, the Secret Service, or memory only). When none
+      of those works it says keys are in plain text in an owner-only file, with the command that installs a Secret
+      Service on Linux.
     - **Docker on ARM64**: Rosetta or QEMU for x86-64 images (SWE-bench).
     - **Sandbox image** (about 1.6 GB, 3 to 6 minutes) and **Code-quality image** (about 0.2 GB): "Build image".
     - **Agent harnesses**: "Build Pi", or "Choose harnesses".
@@ -57,6 +62,9 @@ crashed runs.
     - **NVIDIA driver**: 580 or newer for the CUDA 13 build; older drivers get the CUDA 12 build.
     - **llama.cpp**: pick a build (the best one for your hardware is first), "Download and install", or "Use an
       existing folder" with your own build.
+    - **llama.cpp version**: how your build compares with the newest llama.cpp release. Once it is about a week
+      behind (200 builds), "Update to b…" installs the newest release of the same build and switches to it, after
+      asking when you use your own folder (which is left alone).
     - **Disk space for models** (at least 30 GB recommended) and the **Hugging Face token** for gated models.
     - **GPU memory limit** on Apple Silicon, with the command that raises it.
 - **Public benchmarks**: install the SWE-bench harness and import tasks; build the polyglot toolchain image.

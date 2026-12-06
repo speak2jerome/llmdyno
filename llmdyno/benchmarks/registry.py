@@ -183,6 +183,8 @@ def save_custom(spec, overwrite=False):
             "workspace": "workspace" if spec.get("workspace_files") else None, "decompress": [],
             "reference": "reference" if spec.get("reference_files") else None, "probes": None,
             "quality": {"language": spec.get("quality_language") or "python"}, "origin": "custom"}
+    if (spec.get("reference_command") or "").strip():        # run before the reference is validated
+        meta["reference_command"] = spec["reference_command"].strip()
     (tmp / "benchmark.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     shutil.rmtree(d, ignore_errors=True)
     tmp.rename(d)
@@ -203,7 +205,8 @@ def custom_spec(bid):
                 for p in sorted((d / sub).rglob("*")) if p.is_file()}
     spec = json.loads((d / "grader" / "spec.json").read_text(encoding="utf-8"))
     return {**{k: b.get(k) for k in ("id", "title", "summary", "description", "category", "difficulty", "languages",
-                                     "tags", "min_context", "expected_minutes", "grade_each_stage", "version")},
+                                     "tags", "min_context", "expected_minutes", "grade_each_stage", "version",
+                                     "reference_command")},
             "stages": [{"prompt": t, "timeout_s": s["timeout_s"]} for t, s in zip(prompt_texts(b), b["stages"])],
             "workspace_files": read("workspace"), "hidden_tests": read("grader/tests"),
             "reference_files": read("reference"), "checks": spec.get("checks", [])}

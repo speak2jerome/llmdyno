@@ -16,8 +16,8 @@ authors:
 repository-code: "https://github.com/speak2jerome/llmdyno"
 url: "https://zynxtech.in/projects/llmdyno/"
 license: MIT
-version: 0.6.3
-date-released: "2026-11-22"
+version: 0.7.0
+date-released: "2026-12-07"
 keywords:
   - large language models
   - LLM benchmark

@@ -75,6 +75,7 @@ export const ROUTES = {
   "profiles.export_profile": { method: "GET", path: "/api/profiles/{pid}/export", params: { pid: "path" } },
   "profiles.get_profile": { method: "GET", path: "/api/profiles/{pid}", params: { pid: "path" } },
   "profiles.import_profile": { method: "POST", path: "/api/profiles/import", params: { body: "body" } },
+  "profiles.launch_spec": { method: "GET", path: "/api/profiles/{pid}/launch-spec", params: { pid: "path", harness: "query", proxy: "query", session_id: "query", port: "query" } },
   "profiles.list_profiles": { method: "GET", path: "/api/profiles", params: {} },
   "profiles.patch_profile": { method: "PATCH", path: "/api/profiles/{pid}", params: { pid: "path", body: "body" } },
   "profiles.profile_defaults": { method: "GET", path: "/api/profiles/defaults", params: { kind: "query", model_id: "query" } },
@@ -124,6 +125,9 @@ export const ROUTES = {
   "system.get_job": { method: "GET", path: "/api/jobs/{jid}", params: { jid: "path" } },
   "system.get_specs": { method: "GET", path: "/api/system/specs", params: { refresh: "query" } },
   "system.list_jobs": { method: "GET", path: "/api/jobs", params: { active: "query", limit: "query", kind: "query" } },
+  "system.llama_cpp_status": { method: "GET", path: "/api/system/llama-cpp", params: { refresh: "query" } },
+  "system.machine_summary": { method: "GET", path: "/api/system/machine", params: { refresh: "query" } },
+  "system.runtime_paths": { method: "GET", path: "/api/system/paths", params: {} },
   "system.system_active": { method: "GET", path: "/api/system/active", params: {} },
   "system.system_gpu": { method: "GET", path: "/api/system/gpu", params: {} },
   "system.system_panic": { method: "POST", path: "/api/system/panic", params: {} },
@@ -274,6 +278,8 @@ export interface Api {
     getProfile(params: { pid: string }): Promise<any>;
     /** POST /api/profiles/import · Python: llmdyno.import_profile */
     importProfile(params: { body: Record<string, unknown> }): Promise<any>;
+    /** GET /api/profiles/{pid}/launch-spec · Python: llmdyno.Profile.launch_spec */
+    launchSpec(params: { pid: string; harness?: string; proxy?: string; session_id?: string; port?: number }): Promise<any>;
     /** GET /api/profiles · Python: llmdyno.list_profiles */
     listProfiles(): Promise<any>;
     /** PATCH /api/profiles/{pid} · Python: llmdyno.Profile.update */
@@ -384,6 +390,12 @@ export interface Api {
     getSpecs(params?: { refresh?: boolean }): Promise<any>;
     /** GET /api/jobs · Python: llmdyno.list_jobs */
     listJobs(params?: { active?: boolean; limit?: number; kind?: string }): Promise<any>;
+    /** GET /api/system/llama-cpp · Python: llmdyno.llama_cpp_status */
+    llamaCppStatus(params?: { refresh?: boolean }): Promise<any>;
+    /** GET /api/system/machine · Python: llmdyno.machine */
+    machineSummary(params?: { refresh?: boolean }): Promise<any>;
+    /** GET /api/system/paths · Python: llmdyno.paths */
+    runtimePaths(): Promise<any>;
     /** GET /api/system/active · Python: llmdyno.active_work */
     systemActive(): Promise<any>;
     /** GET /api/system/gpu · Python: llmdyno.gpu_usage */
@@ -401,13 +413,13 @@ export const API_METHODS: Readonly<Record<string, Readonly<Record<string, Operat
   judging: { deleteReviews: "judging.delete_reviews", judgeDefaults: "judging.judge_defaults", listReviews: "judging.list_reviews", startJudge: "judging.start_judge" },
   models: { hubEstimate: "models.hub_estimate", hubRepo: "models.hub_repo", hubSearch: "models.hub_search", listModels: "models.list_models", modelDelete: "models.model_delete", modelDetail: "models.model_detail", modelDownload: "models.model_download", modelImport: "models.model_import", modelPause: "models.model_pause", modelResume: "models.model_resume", recommended: "models.recommended" },
   plans: { cancelPlan: "plans.cancel_plan", createPlan: "plans.create_plan", deletePlan: "plans.delete_plan", getPlan: "plans.get_plan", listPlans: "plans.list_plans", pausePlan: "plans.pause_plan", planPreflight: "plans.plan_preflight", renamePlan: "plans.rename_plan", resumePlan: "plans.resume_plan", retryPlan: "plans.retry_plan", swebenchPredictions: "plans.swebench_predictions" },
-  profiles: { checkProfile: "profiles.check_profile", createProfile: "profiles.create_profile", deleteProfile: "profiles.delete_profile", duplicateProfile: "profiles.duplicate_profile", exportProfile: "profiles.export_profile", getProfile: "profiles.get_profile", importProfile: "profiles.import_profile", listProfiles: "profiles.list_profiles", patchProfile: "profiles.patch_profile", profileDefaults: "profiles.profile_defaults", smokeProfile: "profiles.smoke_profile" },
+  profiles: { checkProfile: "profiles.check_profile", createProfile: "profiles.create_profile", deleteProfile: "profiles.delete_profile", duplicateProfile: "profiles.duplicate_profile", exportProfile: "profiles.export_profile", getProfile: "profiles.get_profile", importProfile: "profiles.import_profile", launchSpec: "profiles.launch_spec", listProfiles: "profiles.list_profiles", patchProfile: "profiles.patch_profile", profileDefaults: "profiles.profile_defaults", smokeProfile: "profiles.smoke_profile" },
   providers: { createProvider: "providers.create_provider", delProviderKey: "providers.del_provider_key", deleteProvider: "providers.delete_provider", listProviders: "providers.list_providers", listVendors: "providers.list_vendors", localServers: "providers.local_servers", patchProvider: "providers.patch_provider", pricingLookup: "providers.pricing_lookup", resetSpend: "providers.reset_spend", setProviderKey: "providers.set_provider_key", testProvider: "providers.test_provider" },
   references: { aaOverride: "references.aa_override", aaReference: "references.aa_reference", aaRefresh: "references.aa_refresh", deleteAaKey: "references.delete_aa_key", setAaKey: "references.set_aa_key" },
   results: { export: "results.export", loadSample: "results.load_sample", results: "results.results", sampleStatus: "results.sample_status", saveWeights: "results.save_weights", unloadSample: "results.unload_sample" },
   runs: { cancelRun: "runs.cancel_run", getRun: "runs.get_run", regradeRun: "runs.regrade_run", retryRun: "runs.retry_run", runDownload: "runs.run_download", runFile: "runs.run_file", runFiles: "runs.run_files", runGpu: "runs.run_gpu", runLog: "runs.run_log", runProxy: "runs.run_proxy", runTranscript: "runs.run_transcript" },
   settings: { delHfToken: "settings.del_hf_token", getSettings: "settings.get_settings", patchSettings: "settings.patch_settings", setHfToken: "settings.set_hf_token" },
-  system: { cancelJob: "system.cancel_job", cleanupContainers: "system.cleanup_containers", clearJobs: "system.clear_jobs", depAction: "system.dep_action", getDeps: "system.get_deps", getJob: "system.get_job", getSpecs: "system.get_specs", listJobs: "system.list_jobs", systemActive: "system.system_active", systemGpu: "system.system_gpu", systemPanic: "system.system_panic" },
+  system: { cancelJob: "system.cancel_job", cleanupContainers: "system.cleanup_containers", clearJobs: "system.clear_jobs", depAction: "system.dep_action", getDeps: "system.get_deps", getJob: "system.get_job", getSpecs: "system.get_specs", listJobs: "system.list_jobs", llamaCppStatus: "system.llama_cpp_status", machineSummary: "system.machine_summary", runtimePaths: "system.runtime_paths", systemActive: "system.system_active", systemGpu: "system.system_gpu", systemPanic: "system.system_panic" },
 };
 
 /** Profile settings a cloud model accepts (cloudModel() options beyond the documented ones). */

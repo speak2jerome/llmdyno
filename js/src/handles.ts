@@ -85,6 +85,17 @@ export class Profile {
     return copy;
   }
 
+  /**
+   * How to run this profile with a harness outside LLMDyno's runner (spec_version 1): the llama-server command line
+   * for a local profile, the run proxy's script and environment, and the harness's files, environment and commands.
+   * The API key is never included over HTTP. See docs/BUILDING_ON.md.
+   */
+  launchSpec(harness = "pi", options: { proxy?: string; sessionId?: string; port?: number } = {}): Promise<Json> {
+    return this.client.call("profiles.launch_spec", {
+      pid: this.id, harness, proxy: options.proxy, session_id: options.sessionId, port: options.port,
+    });
+  }
+
   /** The profile as a portable JSON file (no API keys). */
   export(): Promise<Download> {
     return this.client.call("profiles.export_profile", { pid: this.id });

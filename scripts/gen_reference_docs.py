@@ -41,6 +41,7 @@ AREAS = {
     "settings": "Settings",
     "interop": "Interop and CI",
     "ui": "The dashboard",
+    "host": "Building on LLMDyno",
 }
 COMMON = {"--json", "--data", "--url", "--api-token", "-h", "--help", "--version"}
 

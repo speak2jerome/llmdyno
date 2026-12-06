@@ -8,7 +8,8 @@ from ..errors import LLMDynoError
 from ._core import Job, say, call, covers
 
 __all__ = ["Doctor", "doctor", "setup", "specs", "gpu_usage", "active_work", "panic", "cleanup", "list_jobs",
-           "clear_jobs", "start_docker", "repair_docker", "install_docker", "use_llama_cpp"]
+           "clear_jobs", "start_docker", "repair_docker", "install_docker", "use_llama_cpp", "llama_cpp_status",
+           "update_llama_cpp"]
 
 
 
@@ -161,6 +162,31 @@ def repair_docker() -> str:
 def install_docker(quiet: bool = False) -> dict[str, Any]:
     """Download and run the Docker Desktop installer (Windows and macOS; Linux uses the distribution's packages)."""
     return Job(_dep("docker", "install_docker")["job_id"]).wait(quiet=quiet)
+
+
+@covers("GET /api/system/llama-cpp")
+def llama_cpp_status(refresh: bool = False) -> dict[str, Any]:
+    """How the llama.cpp in use compares with the newest release: version and build, latest and latest_build,
+    behind (builds), outdated (200 builds or more behind, about a week), managed (installed by LLMDyno rather than
+    your own folder), the variant an update installs, and a note. The newest release is asked of GitHub at most every
+    six hours; refresh=True asks now."""
+    return call("system.llama_cpp_status", refresh=refresh)
+
+
+@covers("POST /api/system/deps/{dep_id}/action")
+def update_llama_cpp(variant: str | None = None, *, force: bool = False, quiet: bool = False) -> dict[str, Any]:
+    """Install the newest llama.cpp release and switch to it, keeping the previous LLMDyno-installed build to go back
+    to (older ones are deleted). variant picks the build ("cuda-13", "metal", "vulkan", "cpu", …); by default the one
+    in use, or the best for this machine if you pointed LLMDyno at your own folder (which is left as it is). Does
+    nothing when the build in use is already the newest, unless force=True. Refused while a local model is loaded.
+    Returns llama_cpp_status() afterwards."""
+    st = llama_cpp_status(refresh=True)
+    if st["installed"] and st["behind"] == 0 and not force and (variant is None or variant == st["backend"]):
+        say(quiet, f"llama.cpp {st['version']} is already the newest release.")
+        return st
+    job = _dep("llama_cpp", "install_llama", variant=variant or st["variant"])
+    Job(job["job_id"]).wait(quiet=quiet)
+    return llama_cpp_status()
 
 
 @covers("POST /api/system/deps/{dep_id}/action")

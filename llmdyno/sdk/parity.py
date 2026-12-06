@@ -30,11 +30,10 @@ def _modules():
 
 def app_routes() -> set[str]:
     """Every route the web server answers, as "METHOD /path" ("WS /ws" for the WebSocket)."""
-    from ..server import app
+    from ..api.introspect import app_routes
     out = set()
-    for r in app.routes:
+    for path, r in app_routes():
         methods = getattr(r, "methods", None)
-        path = getattr(r, "path", "")
         if methods is None:
             out.add(f"WS {path}")
             continue

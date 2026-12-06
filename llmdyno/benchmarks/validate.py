@@ -27,6 +27,15 @@ def validate(ctx):
         ref = root / "reference"
         shutil.copytree(starter, ref)
         shutil.copytree(Path(b["dir"]) / b["reference"], ref, dirs_exist_ok=True)
+        if b.get("reference_command"):
+            # a task whose grader reads what the solution produces (predictions, reports, built files): run it first,
+            # as the agent would have, offline, in the benchmark's own image when it has one
+            ctx.progress(0.4, "running the reference solution")
+            ran = sandbox.run_in_workspace(ref, b["reference_command"], int(b.get("reference_timeout_s") or 600),
+                                           image=(b.get("env") or {}).get("image"))
+            report["reference_run"] = ran
+            ctx.log(f"$ {b['reference_command']}  (exit {ran['exit_code']})")
+            ctx.log(ran["output"][-1500:])
         ctx.progress(0.55, "grading the reference solution")
         g1 = sandbox.grade(b, ref, n)
         report["reference"] = _brief(g1)
@@ -42,9 +51,17 @@ def validate(ctx):
         r = report["reference"]
         if r.get("grader_error"):
             problems.append("The grader crashed on the reference: " + r["grader_error"][-300:])
+        elif (report.get("reference_run") or {}).get("exit_code"):
+            problems.append(f"The reference_command exited with code {report['reference_run']['exit_code']}: "
+                            + report["reference_run"]["output"][-300:])
         elif (r.get("correctness") or 0) < 1.0 and r.get("tests_total"):
+            hint = ("check the tests or the reference." if b.get("reference_command") else
+                    "check the tests or the reference. The reference is graded as its files are, without running "
+                    "anything: if the grader reads files the solution produces when it runs (predictions, a report, "
+                    "a build), add \"reference_command\" to benchmark.json (for example \"python pipeline.py\"), or "
+                    "include those outputs in the reference folder.")
             problems.append(f"The reference solution fails {r['tests_total'] - r['tests_passed']} hidden test(s): "
-                            "check the tests or the reference.")
+                            + hint)
     else:
         report["note"] = "No reference solution, so only the failing side was checked."
     report["problems"] = problems

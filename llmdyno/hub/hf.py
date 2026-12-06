@@ -50,6 +50,22 @@ def quant_of(name):
     return m[-1].upper().replace("UD-", "UD-") if m else "other"
 
 
+# Draft models for speculative decoding that model repositories ship next to the quants: multi-token-prediction heads
+# (MTP/mtp-gemma-4-E2B-it-Q8_0.gguf), EAGLE heads (eagle3-gpt-oss-20b-Q8_0.gguf) and the like. Treated as quants, they
+# showed up as a 0.1 GB "Q8_0" with a projected speed of 55,000 tokens a second.
+DRAFT_RE = re.compile(r"(^|/)(mtp|eagle\d*|draft|dflash|medusa)([-_./]|$)", re.I)
+DRAFT_ARCHS = ("eagle", "mtp", "-assistant", "medusa", "draft")
+
+
+def is_draft(path):
+    return bool(DRAFT_RE.search(str(path).replace("\\", "/")))
+
+
+def is_draft_arch(arch):
+    a = str(arch or "").lower()
+    return any(a.startswith(x) or a.endswith(x) for x in DRAFT_ARCHS)
+
+
 def repo_files(repo):
     """GGUF files grouped into downloadable variants (one quant; split parts together)."""
     r = httpx.get(f"{API}/models/{repo}/tree/main", params={"recursive": "true"}, headers=_headers(), timeout=30)
@@ -58,11 +74,14 @@ def repo_files(repo):
                               "the model's terms on huggingface.co")
     r.raise_for_status()
     files = [f for f in r.json() if f.get("type") == "file" and f["path"].lower().endswith(".gguf")]
-    groups = {}
+    groups, drafts = {}, []
     for f in files:
         path = f["path"]
         size = (f.get("lfs") or {}).get("size") or f.get("size") or 0
         sha = (f.get("lfs") or {}).get("oid") or (f.get("lfs") or {}).get("sha256")
+        if is_draft(path):                  # a speculative-decoding head (MTP, EAGLE), not a quant of the model
+            drafts.append({"path": path, "size": size, "quant": quant_of(path)})
+            continue
         is_mmproj = "mmproj" in path.lower()
         key = SPLIT_RE.sub("", path) if SPLIT_RE.search(path) else path
         g = groups.setdefault(key, {"id": key, "quant": "mmproj" if is_mmproj else quant_of(key), "files": [],
@@ -74,7 +93,8 @@ def repo_files(repo):
         g["files"].sort(key=lambda f: f["path"])
     info = httpx.get(f"{API}/models/{repo}", headers=_headers(), timeout=30)
     meta = info.json() if info.status_code == 200 else {}
-    return {"repo": repo, "variants": out, "gated": bool(meta.get("gated")), "downloads": meta.get("downloads"),
+    return {"repo": repo, "variants": out, "drafts": drafts, "gated": bool(meta.get("gated")),
+            "downloads": meta.get("downloads"),
             "likes": meta.get("likes"), "license": (meta.get("cardData") or {}).get("license"),
             "base_model": (meta.get("cardData") or {}).get("base_model"), "tags": meta.get("tags", [])[:30]}
 
@@ -219,7 +239,7 @@ def import_folder(folder):
         raise FileNotFoundError(folder)
     found = {}
     for f in sorted(root.rglob("*.gguf")):
-        if "mmproj" in f.name.lower() or f.name.endswith(".part"):
+        if "mmproj" in f.name.lower() or f.name.endswith(".part") or is_draft(f.relative_to(root).as_posix()):
             continue
         key = SPLIT_RE.sub("", str(f)) if SPLIT_RE.search(f.name) else str(f)
         found.setdefault(key, []).append(f)
@@ -239,6 +259,8 @@ def import_folder(folder):
                 meta = gguf.read_model(parts)
             except (ValueError, EOFError, OSError):
                 continue
+            if is_draft_arch(meta.get("arch")) or meta.get("arch") == "clip":
+                continue                              # a draft head or vision encoder, not a model to benchmark
             repo = parts[0].parent.name.replace("__", "/") if "__" in parts[0].parent.name else ""
             mid = db.new_id("mdl")
             name = Path(SPLIT_RE.sub(".gguf", parts[0].name)).stem

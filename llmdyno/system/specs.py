@@ -341,6 +341,10 @@ def docker_info():
                          "engine_os": parts[2].strip() if len(parts) > 2 else ""})
         code, out, _ = run([exe, "info", "--format", "{{json .Runtimes}}"], timeout=20)
         info["nvidia_runtime"] = "nvidia" in out
+    # BuildKit's buildx plugin: Docker Desktop has it; a bare docker CLI (Homebrew with Colima, some distributions'
+    # packages) may not, and then `docker build --progress plain` fails with exit code 125
+    code, out, _ = run([exe, "buildx", "version"], timeout=20)
+    info["buildx"] = (out.split()[1] if len(out.split()) > 1 else True) if code == 0 else False
     return info
 
 

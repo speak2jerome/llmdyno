@@ -26,6 +26,21 @@ def _send(d):
                     headers={"Content-Disposition": f'attachment; filename="{d["filename"]}"'})
 
 
+@router.get("/system/machine")
+def machine_summary(refresh: bool = False):
+    return svc_system.machine_summary(refresh=refresh)
+
+
+@router.get("/system/paths")
+def runtime_paths():
+    return svc_system.runtime_paths()
+
+
+@router.get("/system/llama-cpp")
+def llama_cpp_status(refresh: bool = False):
+    return svc_system.llama_cpp_status(refresh=refresh)
+
+
 @router.get("/system/specs")
 def get_specs(refresh: bool=False):
     return svc_system.get_specs(refresh=refresh)
@@ -189,6 +204,12 @@ def export_profile(pid: str):
 @router.post("/profiles/import")
 def import_profile(body: dict=Body(...)):
     return svc_profiles.import_profile(body=body)
+
+
+@router.get("/profiles/{pid}/launch-spec")
+def launch_spec(pid: str, harness: str = "pi", proxy: str = "llmdyno-proxy", session_id: str = "llmdyno",
+                port: int | None = None):
+    return svc_profiles.launch_spec(pid=pid, harness=harness, proxy=proxy, session_id=session_id, port=port)
 
 
 @router.get("/vendors")

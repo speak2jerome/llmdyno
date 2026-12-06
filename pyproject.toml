@@ -43,14 +43,18 @@ classifiers = [
   "Typing :: Typed",
 ]
 
+# Ranges, not exact pins, so LLMDyno can be installed into an application's own environment and imported from it.
+# CI tests the newest versions these allow on every platform, and the oldest are what 0.6 pinned.
 dependencies = [
-  "fastapi==0.115.6",
-  "uvicorn[standard]==0.34.0",
-  "sqlalchemy==2.0.36",
-  "pydantic==2.10.4",
-  "httpx==0.28.1",
-  "psutil==6.1.1",
-  "python-multipart==0.0.20",
+  "fastapi>=0.115.6,<1",
+  "uvicorn[standard]>=0.34",
+  "sqlalchemy>=2.0.36,<3",
+  "pydantic>=2.10,<3",
+  "httpx>=0.28,<1",
+  "psutil>=6.1",
+  "python-multipart>=0.0.20",
+  # API keys in the macOS Keychain or the Linux Secret Service (Windows uses DPAPI): see llmdyno/secrets.py
+  "keyring>=25; sys_platform != 'win32'",
 ]
 
 [project.urls]

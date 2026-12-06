@@ -48,14 +48,24 @@ def _stream_build(ctx, args, cwd, dockerfile_text=None):
         tmp.write(dockerfile_text)
         tmp.close()
         args = args + ["-f", tmp.name]
-    ctx.log("$ " + " ".join(args))
-    proc = subprocess.Popen(args + ["--progress", "plain", "."], cwd=cwd, stdout=subprocess.PIPE,
+    buildkit = has_buildx()
+    env = None
+    if buildkit:
+        args = args + ["--progress", "plain"]
+    else:                   # the legacy builder: no --progress option, and BuildKit must not be asked for
+        env = {**os.environ, "DOCKER_BUILDKIT": "0"}
+        ctx.log("Docker's buildx plugin is not installed, so this build uses Docker's legacy builder "
+                f"(slower, no build cache sharing). {BUILDX_HINT}")
+    ctx.log("$ " + " ".join(args + ["."]))
+    proc = subprocess.Popen(args + ["."], cwd=cwd, stdout=subprocess.PIPE, env=env,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                             creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
     steps_total, last = 1, 0
+    tail: list = []
     try:
         for line in proc.stdout:
             ctx.log(line.rstrip())
+            tail = (tail + [line.rstrip()])[-12:]
             if ctx.cancelled:
                 proc.kill()
                 ctx.check()
@@ -72,7 +82,29 @@ def _stream_build(ctx, args, cwd, dockerfile_text=None):
         if tmp:
             Path(tmp.name).unlink(missing_ok=True)
     if proc.returncode != 0:
-        raise RuntimeError(f"docker build failed with exit code {proc.returncode} (see the log)")
+        last_lines = "\n".join(x for x in tail if x.strip())[-1200:]
+        hint = ""
+        if proc.returncode == 125 or "unknown flag" in last_lines:
+            hint = f" Docker refused the build command itself. {BUILDX_HINT}"
+        raise RuntimeError(f"docker build failed with exit code {proc.returncode}.{hint}\n{last_lines}".rstrip())
+
+
+BUILDX_HINT = ("Install the buildx plugin for faster builds: Docker Desktop includes it; with Homebrew run "
+               "`brew install docker-buildx` and follow its note; on Linux install your distribution's "
+               "docker-buildx-plugin (or docker-buildx) package.")
+_buildx: dict = {}
+
+
+def has_buildx():
+    """Is Docker's buildx plugin installed? Checked once per process."""
+    if "ok" not in _buildx:
+        try:
+            r = subprocess.run(["docker", "buildx", "version"], capture_output=True, text=True, timeout=20,
+                               creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
+            _buildx["ok"] = r.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _buildx["ok"] = False
+    return _buildx["ok"]
 
 
 def build_sandbox(ctx):

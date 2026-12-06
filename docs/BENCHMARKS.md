@@ -56,6 +56,8 @@ Your benchmarks live in `<data folder>/benchmarks/<id>/`. A folder you put there
 | `grader` | yes | | `type` (`spec` or `script` for your own benchmarks), `path` (default `grader/spec.json`) and `timeout_s` (default 600). |
 | `workspace` | no | none | The folder of starter files. **Without it the agent starts in an empty workspace**, even if a `workspace/` folder exists. |
 | `reference` | no | none | The folder of a known-good solution, laid over the starter for validation. |
+| `reference_command` | no | none | A shell command that makes the reference solution's outputs before it is graded, for tasks whose grader reads what the solution produces (`"python pipeline.py"` writing predictions, a build, a report). Runs offline in the sandbox (or the benchmark's own image), in the workspace. |
+| `reference_timeout_s` | no | 600 | How long `reference_command` may run. |
 | `probes` | no | none | A folder of pytest files run against the finished workspace (offline, in the code-quality image); the share that pass is the "probes" part of the quality score. |
 | `decompress` | no | none | `.gz` files in the workspace to unpack after copying (for large data files). |
 | `grade_each_stage` | no | `false` | Run the hidden tests after every stage, not just the last. |
@@ -197,6 +199,11 @@ as 1 or 0. Agents from `python_harness()` and `node_harness()` can't run these t
 1. **The starter**, with every stage's `add_files` copied in. It is flagged when it already passes more than half the
    hidden tests, because then the tests don't measure the agent's work.
 2. **The starter plus the reference**, which must pass every hidden test. Checks don't have to pass here.
+
+The reference is graded as its files are. When the grader reads files the solution only makes when it runs (a model's
+predictions, a compiled program, a generated report), set `reference_command` so validation runs it first, offline, as
+the agent would have. Its output goes to the validation log, and a command that fails is reported as such rather than
+as failing tests. The alternative is to put those outputs in the reference folder yourself.
 
 It also flags a grader that crashes, or a benchmark with nothing to grade. Without a reference solution only the
 first half runs, and the report says so. For SWE-bench tasks it grades the task's gold patch with the official harness

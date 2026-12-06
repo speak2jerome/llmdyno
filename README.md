@@ -89,8 +89,8 @@ A quick test loads the model and measures real VRAM, decode speed and tool calli
 
 **Cloud providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot (Kimi), Z.ai, Qwen, MiniMax, xAI, Mistral,
 OpenRouter, Groq, Together, Fireworks, Cerebras, a LiteLLM proxy, or any OpenAI-compatible endpoint (Ollama,
-LM Studio, vLLM, SGLang, llama-server). Keys stay on your machine (encrypted with DPAPI on Windows, in a file only
-you can read on Linux and macOS) and never enter a sandbox. Spend caps per provider and per plan are enforced by a proxy, so a looping agent can't run up a bill.
+LM Studio, vLLM, SGLang, llama-server). Keys stay on your machine, in the system's key store (DPAPI on Windows, the
+Keychain on macOS, the Secret Service on Linux), and never enter a sandbox. Spend caps per provider and per plan are enforced by a proxy, so a looping agent can't run up a bill.
 
 **Agent harnesses**: seven agent harnesses in offline Docker sandboxes, each run against the same tasks, plus custom
 harnesses from a manifest and your own Python or TypeScript agent (LangGraph, the OpenAI Agents SDK, the Vercel AI
@@ -224,7 +224,9 @@ LLMDyno on another machine.
 
 See [the Python library and CLI](https://speak2jerome.github.io/llmdyno/LIBRARY/), [integrations](https://speak2jerome.github.io/llmdyno/INTEGRATIONS/) and
 [remote mode](https://speak2jerome.github.io/llmdyno/REMOTE/). Runnable examples and notebooks are in
-[examples/](https://github.com/speak2jerome/llmdyno/tree/main/examples).
+[examples/](https://github.com/speak2jerome/llmdyno/tree/main/examples). Building an application on top of LLMDyno?
+[Building on LLMDyno](https://speak2jerome.github.io/llmdyno/BUILDING_ON/) covers the stable API (`llmdyno.API_VERSION`),
+running a profile with your own orchestration, and keeping keys in your own vault.
 
 ## Use it from JavaScript and TypeScript
 
@@ -253,6 +255,7 @@ The [documentation site](https://speak2jerome.github.io/llmdyno/) has guides and
 - [The dashboard](https://speak2jerome.github.io/llmdyno/DASHBOARD/): every page, button and warning of the web app.
 - [Python library and CLI](https://speak2jerome.github.io/llmdyno/LIBRARY/), [integrations](https://speak2jerome.github.io/llmdyno/INTEGRATIONS/),
   [remote mode](https://speak2jerome.github.io/llmdyno/REMOTE/), [JavaScript and TypeScript](https://speak2jerome.github.io/llmdyno/JAVASCRIPT/).
+- [Building on LLMDyno](https://speak2jerome.github.io/llmdyno/BUILDING_ON/): the stable API, launch specs, keys and providers for applications.
 - [Writing a benchmark](https://speak2jerome.github.io/llmdyno/BENCHMARKS/), [adding a harness](https://speak2jerome.github.io/llmdyno/HARNESSES/).
 - [Configuration](https://speak2jerome.github.io/llmdyno/CONFIGURATION/): the data folder, settings, environment variables and ports.
 - [Troubleshooting](https://speak2jerome.github.io/llmdyno/TROUBLESHOOTING/): Docker, VRAM, downloads, runs and remote access.
@@ -421,9 +424,10 @@ Each provider and each plan has a hard budget. The proxy between the agent and t
 budget is reached, and it counts spend even for requests that are cut off mid-stream. The panic stop halts everything.
 
 ### Are my API keys safe?
-Keys are kept in `secrets.json` in your data folder: encrypted with DPAPI on Windows, and in a file only your user
-can read (mode 600) on Linux and macOS. Only the per-run proxy container receives one; agents get a placeholder key
-and have no internet access.
+Keys are kept in your system's key store: encrypted with DPAPI on Windows, in the Keychain on macOS and in the Secret
+Service (GNOME Keyring, KWallet) on Linux. On a machine without one, such as a headless server, they go in a file only
+your user can read, and `llmdyno doctor` tells you. `LLMDYNO_SECRETS=memory` stores none at all. Only the per-run
+proxy container receives a key; agents get a placeholder key and have no internet access.
 
 ### Which harness should I use?
 Run the same models through several and compare; the dashboard has a harness comparison chart. In our smoke tests
@@ -439,8 +443,9 @@ Yes, for cloud models. Local models also run on the CPU, but agentic tasks with 
 LLMDyno tells you so up front.
 
 ### Can I run it on a GPU server and use it from my laptop?
-Yes. Start it with `llmdyno serve --host 0.0.0.0` on the server; other machines then need the access token it prints.
-See [remote mode](https://speak2jerome.github.io/llmdyno/REMOTE/).
+Yes. Start it with `llmdyno serve --host 0.0.0.0` on the server; other machines then need the access token it prints
+(`llmdyno token --link` gives a sign-in link). On a home or lab network you control, `--trust 192.168.1.0/24` lets
+its machines in without the token. See [remote mode](https://speak2jerome.github.io/llmdyno/REMOTE/).
 
 ### Something doesn't work. Where do I look?
 Run `llmdyno doctor`, then see [troubleshooting](https://speak2jerome.github.io/llmdyno/TROUBLESHOOTING/). If that doesn't help, open an

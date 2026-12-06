@@ -44,6 +44,7 @@ nav:
       - Integrations: INTEGRATIONS.md
       - Remote mode: REMOTE.md
       - JavaScript and TypeScript: JAVASCRIPT.md
+      - Building on LLMDyno: BUILDING_ON.md
       - Benchmarks: BENCHMARKS.md
       - Harnesses: HARNESSES.md
       - Configuration: CONFIGURATION.md
@@ -62,6 +63,7 @@ nav:
       - Judging: reference/judging.md
       - Live events and async: reference/live.md
       - Remote mode: reference/remote.md
+      - Building on LLMDyno: reference/host.md
       - Settings and references: reference/settings.md
       - Interop and CI: reference/interop.md
       - Errors: reference/errors.md
@@ -145,6 +147,9 @@ extra:
     JAVASCRIPT.md: >-
       Use LLMDyno from JavaScript or TypeScript: npx llmdyno starts it, the llmdyno npm package drives it, and
       node_harness benchmarks your own Vercel AI SDK, Mastra or LangGraph.js agent.
+    BUILDING_ON.md: >-
+      Build an application on LLMDyno: the stable Python API and its version, launch specs for your own orchestration,
+      keys from your own vault, provider headers and Claude thinking.
     GETTING_STARTED.md: >-
       Install LLMDyno, set up Docker, llama.cpp and the agent sandboxes, and run a first coding-agent benchmark from
       the dashboard, Python, the command line or TypeScript.
@@ -187,6 +192,7 @@ extra:
     reference/judging.md: API reference for LLMDyno code review by LLM judges, rubrics and judge agreement.
     reference/live.md: API reference for LLMDyno live events, watch() and the async API.
     reference/remote.md: API reference for connecting the llmdyno library to a server on another machine.
+    reference/host.md: API reference for building on LLMDyno, with data folder paths, the machine summary and session keys.
     reference/settings.md: API reference for LLMDyno settings, tokens and Artificial Analysis reference numbers.
     reference/interop.md: API reference for LLMDyno interop with Inspect AI, pytest and CI regression checks.
     reference/errors.md: API reference for the errors the llmdyno library raises and what each one means.

@@ -6,7 +6,7 @@ LLMDyno is part of Zynxtech open source (https://zynxtech.in/), built by Jerome 
 
 Key facts:
 
-- Install: `pip install llmdyno`, then `llmdyno serve --open` for the dashboard at http://127.0.0.1:8777. Python 3.11 or later (tested on 3.11 to 3.13) on Windows, Linux and macOS (x86-64, ARM64, Apple Silicon). Docker is needed to run benchmarks. `llmdyno setup` installs the sandbox images, the harness images and a llama.cpp build for the machine.
+- Install: `pip install llmdyno`, then `llmdyno serve --open` for the dashboard at http://127.0.0.1:8777. Python 3.11 or later (tested on 3.11 to 3.13) on Windows, Linux and macOS (x86-64, ARM64, Apple Silicon). Docker is needed to run benchmarks. `llmdyno setup` installs the sandbox images, the harness images and a llama.cpp build for the machine; `llmdyno update-llama-cpp` moves to the newest llama.cpp release when the Setup page says yours is behind.
 - Python: `llmdyno.bench([models], benchmarks=..., harnesses=...)` returns `Results` with `to_pandas()`, `plot`, `export()` and tracking helpers. `llmdyno.cloud_model()` and `llmdyno.local_model()` describe the models.
 - Every library call is also a command (`llmdyno list-models`, `llmdyno bench ...`, `llmdyno run transcript RUN_ID`), and every web API route has a library call; tests enforce both.
 - Before a local model downloads, LLMDyno estimates whether it fits in GPU memory at a given context length and quantization, and warns about out-of-memory, VRAM spilling into system RAM on Windows, CPU offload and short contexts.
@@ -14,7 +14,8 @@ Key facts:
 - Scores: hidden-test correctness 50%, instruction following 15%, code quality 25% (static analysis, behaviour probes, judge reviews), efficiency 10%; the weights are adjustable.
 - Safety: agents have no internet access; a per-run proxy holds the API key and enforces hard spend caps; a panic stop halts every run, container and model server.
 - Optional extras add pandas/polars/pyarrow, notebook widgets and progress bars, matplotlib/plotly, MLflow, Weights & Biases, Langfuse, OpenTelemetry, LiteLLM prices, the Hugging Face Hub and Inspect AI. A pytest plugin is always installed.
-- Remote mode: `llmdyno serve --host 0.0.0.0` on the GPU machine, then `llmdyno.connect(url, token)`, `--url` on the command line, or the JS client from anywhere.
+- Remote mode: `llmdyno serve --host 0.0.0.0` on the GPU machine, then `llmdyno.connect(url, token)`, `--url` on the command line, or the JS client from anywhere. `--trust 192.168.1.0/24` drops the token for a network you control.
+- Building on it: the public Python API is versioned separately (`llmdyno.API_VERSION`, 1.0) and checked against a snapshot. `Profile.launch_spec(harness)` gives the llama-server command, run proxy and harness setup for your own orchestration; `llmdyno.session_keys()` takes keys from your own vault. API keys live in the OS key store (DPAPI, Keychain, Secret Service).
 - JavaScript and TypeScript: `npx llmdyno` starts it; `import { connect } from "llmdyno"` gives the main calls of the Python library, with every web API operation typed under `dyno.api`.
 - Your own agent as a harness: `llmdyno.python_harness("my_agent:run")` for Python (LangGraph, OpenAI Agents SDK, smolagents, PydanticAI) and `llmdyno.node_harness("agent.ts:run")` for TypeScript (Vercel AI SDK, Mastra, LangGraph.js, OpenAI Agents SDK).
 - Round 1 sample results (RTX 5080 16 GB, five tasks, Pi harness, two judges): GPT-6 Luna API 94.3; Qwen3.8 27B UD-Q3_K_XL 90.9, the best local result, passing every hidden test; Gemma 4 E2B 39.7. They ship with LLMDyno as sample data.
@@ -26,8 +27,9 @@ Key facts:
 - [The dashboard](https://speak2jerome.github.io/llmdyno/DASHBOARD/): every page of the web app: models and memory fit, profiles, providers, harnesses, benchmarks, plans, runs, judging, results, settings
 - [Python library and CLI](https://speak2jerome.github.io/llmdyno/LIBRARY/): models, profiles, plans, runs, results, judging, the command line, API stability
 - [Integrations](https://speak2jerome.github.io/llmdyno/INTEGRATIONS/): data frames, notebooks, charts, experiment tracking, tracing, model gateways, the Hub, your own agent, Inspect AI, pytest and CI
-- [Remote mode](https://speak2jerome.github.io/llmdyno/REMOTE/): run on a GPU machine and drive it from elsewhere with an access token; HTTPS and reverse proxies
+- [Remote mode](https://speak2jerome.github.io/llmdyno/REMOTE/): run on a GPU machine and drive it from elsewhere with an access token; trusted networks; HTTPS and reverse proxies
 - [JavaScript and TypeScript](https://speak2jerome.github.io/llmdyno/JAVASCRIPT/): npx llmdyno, the npm client, and benchmarking TypeScript agents
+- [Building on LLMDyno](https://speak2jerome.github.io/llmdyno/BUILDING_ON/): the stable API and its version, launch specs, keys from your own vault, provider headers, Claude thinking
 - [Writing a benchmark](https://speak2jerome.github.io/llmdyno/BENCHMARKS/): prompts, starter files, hidden tests, checks, script graders, suites, reference solutions
 - [Adding a harness](https://speak2jerome.github.io/llmdyno/HARNESSES/): the built-in harnesses, custom harness manifests and Python adapters
 - [Configuration](https://speak2jerome.github.io/llmdyno/CONFIGURATION/): the data folder, every setting, environment variables, ports and key storage
@@ -48,6 +50,7 @@ Key facts:
 - [Judging](https://speak2jerome.github.io/llmdyno/reference/judging/)
 - [Live events and async](https://speak2jerome.github.io/llmdyno/reference/live/)
 - [Remote mode](https://speak2jerome.github.io/llmdyno/reference/remote/)
+- [Building on LLMDyno](https://speak2jerome.github.io/llmdyno/reference/host/)
 - [Settings and references](https://speak2jerome.github.io/llmdyno/reference/settings/)
 - [Interop and CI](https://speak2jerome.github.io/llmdyno/reference/interop/)
 - [Errors](https://speak2jerome.github.io/llmdyno/reference/errors/)

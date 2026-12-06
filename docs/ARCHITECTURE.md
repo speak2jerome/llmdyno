@@ -88,7 +88,15 @@ reverse proxy that adds `X-Forwarded-For`, `Forwarded` or `X-Real-IP`, must pres
 `Authorization: Bearer` header, or `?token=` (which downloads and the WebSocket use). A reverse proxy that adds none of
 those headers makes every request look local, so it must add one (see [Remote mode](REMOTE.md#https-and-reverse-proxies)). One middleware in `server.py` checks it and logs the changes remote clients make. The
 library's `RemoteBackend` (`llmdyno/sdk/remote.py`) maps each service call to its route from the API's own route
-table, so `llmdyno.connect()` needs no list of endpoints to keep in step.
+table, so `llmdyno.connect()` needs no list of endpoints to keep in step. The table is read through
+`llmdyno/api/introspect.py`, which walks included routers whether FastAPI flattens them into `app.routes` (older
+releases) or keeps them nested (0.13x and later); the parity check and the JS client generator use it too.
+
+`serve --trust` (`LLMDYNO_TRUSTED_NETWORKS`) adds one more way in: a request sent directly from a trusted network to
+a safe `Host` (an IP address or a local name, never a public domain that could be rebound) passes without the token,
+after the same cross-site check. Each running server writes a record to `~/.llmdyno/servers` (`servers.py`: port,
+host, data folder, version, pid), removed when it stops and ignored once its process is gone, so `llmdyno token` can
+find the folder whose token the running server checks.
 
 ### Why no Redis / Celery / Postgres here
 
@@ -114,6 +122,14 @@ plan = profiles × harnesses × benchmarks × iterations
 
 The proxy records every model request and its streamed response in a harness-neutral form (`transcript.jsonl`), so
 the live view shows thinking, text, tool calls and tool results for **any** harness, not only ones with JSON output.
+
+For Anthropic's API the proxy also keeps requests acceptable to the model (`proxy/anthropic_compat.py`, standard
+library only, shared with LLMDyno's own calls in `llm.py`). The runner asks the provider's Models API whether the model
+takes adaptive thinking only (`providers/capabilities.py`, cached for a week in `<data>/cache`, falling back to the
+model name) and passes the answer and the profile's effort to the proxy. The proxy rewrites thinking budgets to
+adaptive thinking and adds `output_config.effort`. On a 400 it can fix (a refused thinking type, an effort the model
+doesn't take, a thinking signature from a conversation that has since changed), it repairs the request, sends it once
+more, and remembers the fix for the rest of the run.
 
 ### Benchmarks with their own image (SWE-bench, Aider polyglot)
 
@@ -200,13 +216,16 @@ models, disk space, and missing API keys or budgets.
 ## Data model (SQLite)
 
 Settings (folders, ports, electricity price, default scoring weights) live in `settings.json` in the data folder;
-API keys and tokens in `secrets.json` (encrypted with DPAPI on Windows; on Linux and macOS a file only your user can
-read). Benchmarks you create are folders under `benchmarks/`. Everything else is in SQLite:
+API keys and tokens in the system key store (`secrets.py`): DPAPI-encrypted values in `secrets.json` on Windows, the
+Keychain or Secret Service through `keyring` on macOS and Linux (service `LLMDyno`, one account per data folder and
+name, with `secrets.json` keeping only a marker), and plain values in an owner-only `secrets.json` where no key store
+works. An in-memory layer on top holds keys handed over with `session_keys()` or kept by `LLMDYNO_SECRETS=memory`.
+Benchmarks you create are folders under `benchmarks/`. Everything else is in SQLite:
 
 | table | purpose |
 |---|---|
 | `models` | local GGUF files: repo, files, size, parsed metadata, download state |
-| `providers` | vendor, base URL, API style, budget (the key is in secrets.json under `provider:<id>`; spend lives in ledger files, see below) |
+| `providers` | vendor, base URL, API style, budget, extra headers (schema 2); the key is in the key store under `provider:<id>`, and spend lives in ledger files, see below |
 | `profiles` | local / cloud / endpoint profile with inference + sampling parameters and last fit check |
 | `harness_builds` | image build status per harness manifest and version |
 | `custom_harnesses` | user harness manifests |
@@ -257,8 +276,12 @@ LLMDyno uses Semantic Versioning; `llmdyno/__init__.py` holds the source of the 
 `scripts/bump_version.py` writes it into the frontend and JS packages and their lock files, `js/src/version.ts`,
 `CITATION.cff`, `codemeta.json`, the bug report template and the changelog; tests check they agree). The database schema version is SQLite's
 `user_version`: `db.SCHEMA_VERSION` plus a `MIGRATIONS` table of upgrade steps, and a data folder written by a newer
-release is refused rather than modified. Every run's snapshot records the LLMDyno version that produced it, and
-result exports carry it in their file name and header.
+release is refused rather than modified (schema 2, from 0.7, adds the providers' `headers` column). Every run's
+snapshot records the LLMDyno version that produced it, and result exports carry it in their file name and header.
+
+The public Python API has its own version, `llmdyno.API_VERSION` (`sdk/__init__.py`). `scripts/snapshot_public_api.py`
+saves every public name and signature to `tests/fixtures/public_api.json`, and `tests/test_public_api.py` fails when
+the API changes without the version moving with it (minor for additions, major for removals and changes).
 
 ## The mascot
 

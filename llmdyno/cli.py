@@ -31,7 +31,8 @@ GROUPS = {"Profile": ("profile", "profile"), "Model": ("model", "model"), "Provi
 GETTERS = {g for _, g in GROUPS.values()}
 GETTER_OF = {group: getter for group, getter in GROUPS.values()}
 NOT_COMMANDS = {"init", "connect", "disconnect", "connection",   # --data DIR, --url / --token instead
-                "inspect_task", "import_inspect_samples"}     # take or return Python objects (Inspect tasks, datasets)
+                "inspect_task", "import_inspect_samples",     # take or return Python objects (Inspect tasks, datasets)
+                "session_keys"}                               # keys for this process only: a command would end at once
 SKIP_METHODS = {"refresh", "to_dict", "get"}
 NO_CLI_PARAMS = {"on_event", "_stop", "quiet"}            # callbacks, internals; quiet follows --json
 PLURALS = {"plans", "benchmarks", "harnesses", "models", "runs", "judges", "languages", "instance_ids", "statuses",
@@ -144,6 +145,9 @@ def build_parser():
                          "and they need the access token (llmdyno token)")
     sv.add_argument("--port", type=int, default=None, help="port (default: the port setting, 8777)")
     sv.add_argument("--open", action="store_true", help="open the browser")
+    sv.add_argument("--trust", action="append", default=[], metavar="NETWORK",
+                    help="let machines on this network use LLMDyno without the token (192.168.1.0/24, 10.0.0.5, or "
+                         "'private' for every private range); repeatable; needs --host")
     sub.add_parser("doctor", parents=[common], help="check system specs and dependencies",
                    description="Print notes about this machine (architecture, GPU, memory) and the state of "
                                "everything benchmarks need: Docker, the sandbox and code-quality images, llama.cpp, "
@@ -152,9 +156,15 @@ def build_parser():
     sub.add_parser("specs", parents=[common], help="print detected hardware as JSON",
                    description="Print the detected hardware (CPU, RAM, GPUs, driver, disks, Docker) as JSON.")
     tk = sub.add_parser("token", parents=[common], help="the access token remote clients need (made on first use)",
-                        description="Print the API token remote clients and browsers must present. It is shown when "
-                                    "it is made; --rotate replaces it (the old one stops working at once).")
+                        description="Print the API token remote clients and browsers must present. It is printed "
+                                    "when it is made; --show prints an existing one, --link a sign-in link, and "
+                                    "--rotate replaces it (the old one stops working at once). Without --data or "
+                                    "LLMDYNO_DATA it acts on the data folder of the LLMDyno server running on this "
+                                    "machine, if there is one.")
     tk.add_argument("--rotate", action="store_true", help="make a new token")
+    tk.add_argument("--show", action="store_true", help="print the token even if it already exists")
+    tk.add_argument("--link", action="store_true",
+                    help="print a sign-in link for the running server (the token after #, for a browser or a QR code)")
     ci = sub.add_parser("ci", parents=[common], help="fail (exit 1) when scores dropped against a baseline",
                         description="Compare results with a baseline for CI: exit 1 when a configuration's score "
                                     "dropped by more than --max-drop points or is missing.")
@@ -312,34 +322,97 @@ def remote_notice(host: str) -> str | None:
     return "Remote access is on: clients need the access token (`llmdyno token --rotate` makes a new one)."
 
 
+def _token_folder(a) -> int | None:
+    """Point token commands at the running server's data folder unless one was named; None when that worked."""
+    import os
+
+    from . import config, lib, servers
+    if a.data or os.environ.get("LLMDYNO_DATA"):
+        return None
+    live = servers.running()
+    folders = {r["data_dir"] for r in live}
+    if len(folders) > 1:
+        print("Several LLMDyno servers run on this machine with different data folders; pick one with --data:\n"
+              + "\n".join(f"  {r['url']}  --data {r['data_dir']}" for r in live), file=sys.stderr)
+        return 2
+    if folders:
+        folder = folders.pop()
+        if str(config.DATA) != folder:
+            lib.init(folder)
+        print(f"(the running server's data folder: {folder})", file=sys.stderr)
+    else:
+        print(f"(no LLMDyno server is running; using the data folder {config.DATA})", file=sys.stderr)
+    return None
+
+
 def _token(a):
-    from . import auth
+    from . import auth, servers
+    stop = _token_folder(a)
+    if stop is not None:
+        return stop
     if a.rotate:
-        print(auth.rotate())
-        return 0
-    tok, created = auth.ensure_token()
-    if created:
+        tok, created = auth.rotate(), True
+    else:
+        tok, created = auth.ensure_token()
+    if a.link:
+        live = servers.running()
+        rec = live[0] if live else None
+        port = rec["port"] if rec else None
+        host = rec["host"] if rec else "127.0.0.1"
+        if host in ("0.0.0.0", "::", ""):
+            host = servers.lan_address() or "127.0.0.1"
+        if not port:
+            from . import config
+            port = int(config.get("port"))
+            print("(no running server found; the link uses the configured port)", file=sys.stderr)
+        print(f"http://{host}:{port}/#token={tok}")
+    elif created or a.show:
         print(tok)
     else:
-        print("A token already exists and is shown only when it is made; `llmdyno token --rotate` makes a new one "
-              "(clients using the old one must update).", file=sys.stderr)
+        print("A token already exists: `llmdyno token --show` prints it, `--link` gives a sign-in link, and "
+              "`--rotate` makes a new one (clients using the old one must update).", file=sys.stderr)
     return 0
 
 
 def _serve(a):
+    import ipaddress
+    import os
+
     import uvicorn
 
-    from . import config
+    from . import __version__, auth, config, servers
     host = a.host
     port = a.port or int(config.get("port"))
     url = f"http://{host}:{port}"
+    trusted = [t.strip() for t in a.trust or [] if t.strip()]
+    if trusted:
+        if host in ("127.0.0.1", "localhost", "::1"):
+            print("error: --trust needs --host (for example --host 0.0.0.0): on 127.0.0.1 only this machine can "
+                  "connect anyway", file=sys.stderr)
+            return 2
+        try:
+            for item in trusted:
+                if item.lower() != "private":
+                    ipaddress.ip_network(item, strict=False)
+        except ValueError as e:
+            print(f"error: --trust {e}", file=sys.stderr)
+            return 2
+        os.environ["LLMDYNO_TRUSTED_NETWORKS"] = ",".join(trusted)
     print(f"LLMDyno on {url}  (data: {config.DATA})", flush=True)
     note = remote_notice(host)
     if note:
         print(note, flush=True)
+    if trusted:
+        nets = ", ".join(str(n) for n in auth.trusted_networks())
+        print(f"Machines on {nets} use it without the token (their browsers too). Anyone else on those networks can "
+              "start plans and spend your API budgets, so trust only networks you control.", flush=True)
     if a.open:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
-    uvicorn.run("llmdyno.server:app", host=host, port=port, log_level="warning")
+    record = servers.register(port, host, config.DATA, __version__, trusted)
+    try:
+        uvicorn.run("llmdyno.server:app", host=host, port=port, log_level="warning")
+    finally:
+        servers.unregister(record)
     return 0
 
 

@@ -19,6 +19,7 @@ versions are in `llmdyno.aio` ([Live events and async](live.md)), and the pytest
 | [Judging](judging.md) | Blind code review by LLM judges. |
 | [Live events and async](live.md) | Following work as it happens. |
 | [Remote mode](remote.md) | Driving a LLMDyno server on another machine. |
+| [Building on LLMDyno](host.md) | Paths, the machine summary and session keys, for applications built on LLMDyno. |
 | [Settings and references](settings.md) | Settings, tokens and Artificial Analysis reference numbers. |
 | [Interop and CI](interop.md) | Inspect AI, regression checks for CI and the pytest plugin. |
 | [Errors](errors.md) | One error family for the library and the web API. |

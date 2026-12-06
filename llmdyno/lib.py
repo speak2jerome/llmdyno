@@ -23,6 +23,7 @@ from .errors import (
 from .sdk import agents as _agents
 from .sdk import benchmarks as _benchmarks
 from .sdk import harnesses as _harnesses
+from .sdk import host as _host
 from .sdk import interop as _interop
 from .sdk import judging as _judging
 from .sdk import live as _live
@@ -37,10 +38,12 @@ from .sdk import runs as _runs
 from .sdk import settings as _settings
 from .sdk import system as _system
 from .sdk import ui as _ui
+from .sdk import API_VERSION  # noqa: F401
 from .sdk._core import Job, data_dir, init, job
 from .sdk.agents import *  # noqa: F401,F403
 from .sdk.benchmarks import *  # noqa: F401,F403
 from .sdk.harnesses import *  # noqa: F401,F403
+from .sdk.host import *  # noqa: F401,F403
 from .sdk.interop import *  # noqa: F401,F403
 from .sdk.judging import *  # noqa: F401,F403
 from .sdk.live import *  # noqa: F401,F403
@@ -58,9 +61,9 @@ from .sdk.system import *  # noqa: F401,F403
 from .sdk.ui import *  # noqa: F401,F403
 
 _AREAS = (_system, _profiles, _models, _providers, _harnesses, _agents, _benchmarks, _plans, _runs, _results, _judging,
-          _references, _settings, _live, _interop, _remote, _ui)
+          _references, _settings, _live, _interop, _remote, _ui, _host)
 
 __all__ = ["LLMDynoError", "InvalidError", "ForbiddenError", "NotFoundError", "ConflictError", "RiskNotAcknowledgedError",
            "RateLimitError", "UpstreamError", "InsufficientStorageError", "PreflightError", "Job", "job", "init",
-           "data_dir"]
+           "data_dir", "API_VERSION"]
 __all__ += [name for area in _AREAS for name in area.__all__]

@@ -14,14 +14,7 @@ __all__ = ["Profile", "list_profiles", "profile", "cloud_model", "local_model", 
            "profile_defaults"]
 
 
-ENV_KEYS = {
-    "openai": ["OPENAI_API_KEY"], "anthropic": ["ANTHROPIC_API_KEY"], "google": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-    "deepseek": ["DEEPSEEK_API_KEY"], "moonshot": ["MOONSHOT_API_KEY"], "zai": ["ZAI_API_KEY"],
-    "qwen": ["DASHSCOPE_API_KEY"], "minimax": ["MINIMAX_API_KEY"], "xai": ["XAI_API_KEY"],
-    "mistral": ["MISTRAL_API_KEY"], "openrouter": ["OPENROUTER_API_KEY"], "groq": ["GROQ_API_KEY"],
-    "together": ["TOGETHER_API_KEY"], "fireworks": ["FIREWORKS_API_KEY"], "cerebras": ["CEREBRAS_API_KEY"],
-    "litellm": ["LITELLM_API_KEY", "LITELLM_MASTER_KEY"],
-}
+from ..providers.registry import ENV_KEYS  # noqa: E402 - the vendor -> key environment variables table
 LOCAL_PARAM_NAMES = {"ctx", "gpu_layers", "auto_fit", "fit_margin_mib", "n_cpu_moe", "flash_attn", "cache_k", "cache_v",
                      "threads", "batch", "ubatch", "parallel", "mlock", "no_mmap", "swa_full", "thinking",
                      "template_kwargs", "reasoning_budget", "max_output_tokens", "extra_args"}
@@ -110,6 +103,31 @@ class Profile(Handle):
         if params:
             patch["params"] = profile_params(self.kind, params)
         return Profile(call("profiles.patch_profile", pid=copy.id, body=patch)) if patch else copy
+
+    @covers("GET /api/profiles/{pid}/launch-spec")
+    def launch_spec(self, harness: str = "pi", *, proxy: str = "llmdyno-proxy", session_id: str = "llmdyno",
+                    port: int | None = None, include_key: bool = False) -> dict[str, Any]:
+        """Everything needed to run this profile with a harness outside LLMDyno's own runner, from the same code a
+        benchmark run uses (a stable, versioned shape: see spec_version and docs/BUILDING_ON.md):
+
+        - local: the llama-server command line (local.server.args), its host and port, and the model file;
+        - proxy: the run proxy's script and the environment to start it with (upstream, API style, prices, budget
+          ledgers, extra headers, and for Claude models whether thinking is adaptive and at what effort);
+        - harness: its image, the files to write into its home folder, its environment and its first and
+          continuing commands, pointed at the proxy alias given here.
+
+        include_key=True adds the provider's API key as proxy.key. It works only in-process: over remote mode it
+        raises ForbiddenError, because the web API never returns keys."""
+        if include_key:
+            from ._backend import LocalBackend, backend
+            if not isinstance(backend(), LocalBackend):
+                from ..errors import ForbiddenError
+                raise ForbiddenError("keys never leave the LLMDyno server: call launch_spec(include_key=True) "
+                                     "in the server's own Python")
+            return call("profiles.launch_spec", pid=self.id, harness=harness, proxy=proxy, session_id=session_id,
+                        port=port, include_key=True)
+        return call("profiles.launch_spec", pid=self.id, harness=harness, proxy=proxy, session_id=session_id,
+                    port=port)
 
     @covers("GET /api/profiles/{pid}/export")
     def export(self, path: Union[str, Path, None] = None) -> dict[str, Any]:
@@ -233,12 +251,20 @@ def cloud_model(vendor: str, model: str, *, api_key: str | None = None, name: st
     if not v.get("key_optional") and not prov.get("has_key"):
         envs = " or ".join(ENV_KEYS.get(vendor, [])) or "an environment variable"
         raise LLMDynoError(f"no API key for {v['name']}: pass api_key= or set {envs}")
+    return cloud_profile_on(prov, v, model, name, pricing, params)
+
+
+def cloud_profile_on(prov: dict[str, Any], v: dict[str, Any], model: str, name: str | None, pricing: Any,
+                     params: dict[str, Any]) -> Profile:
+    """The profile for a model on a provider that exists (shared by cloud_model() and Provider.cloud_model())."""
+    vendor = prov["vendor"]
     if pricing == "auto":
         hit = (call("providers.pricing_lookup", vendor=vendor, model=model).get("match")
                if vendor != "custom" else None)
         pricing = {k: hit.get(k) for k in ("input", "output", "cached") if hit.get(k) is not None} if hit else {}
     effort = params.get("reasoning_effort")
-    default_name = f"{model} · {v['name'].split(' (')[0]}" + (f" · {effort}" if effort else "")
+    label = prov["name"] if vendor in ("custom", "litellm") else v["name"].split(" (")[0]
+    default_name = f"{model} · {label}" + (f" · {effort}" if effort else "")
     return _upsert_profile({"kind": "cloud", "name": name or default_name, "provider_id": prov["id"],
                             "remote_model": model, "params": profile_params("cloud", params), "pricing": pricing or {}})
 

@@ -116,6 +116,37 @@ def secret_name(provider_id):
     return f"provider:{provider_id}"
 
 
+# the environment variables each vendor's key is usually in
+ENV_KEYS = {
+    "openai": ["OPENAI_API_KEY"], "anthropic": ["ANTHROPIC_API_KEY"], "google": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    "deepseek": ["DEEPSEEK_API_KEY"], "moonshot": ["MOONSHOT_API_KEY"], "zai": ["ZAI_API_KEY"],
+    "qwen": ["DASHSCOPE_API_KEY"], "minimax": ["MINIMAX_API_KEY"], "xai": ["XAI_API_KEY"],
+    "mistral": ["MISTRAL_API_KEY"], "openrouter": ["OPENROUTER_API_KEY"], "groq": ["GROQ_API_KEY"],
+    "together": ["TOGETHER_API_KEY"], "fireworks": ["FIREWORKS_API_KEY"], "cerebras": ["CEREBRAS_API_KEY"],
+    "litellm": ["LITELLM_API_KEY", "LITELLM_MASTER_KEY"],
+}
+
+
+def env_key(vendor):
+    """(variable, value) of the first set environment variable for this vendor's key, or (None, None)."""
+    import os
+    for var in ENV_KEYS.get(vendor, []):
+        if os.environ.get(var):
+            return var, os.environ[var].strip()
+    return None, None
+
+
+def provider_key(provider):
+    """The key to use for a provider: the saved one (or one handed over with session_keys()), else the vendor's
+    usual environment variable of this process, read at the moment it is needed and never saved. A server started
+    with ANTHROPIC_API_KEY set can use it for an Anthropic provider that has no saved key."""
+    from .. import secrets
+    if not provider:
+        return None
+    saved = secrets.get(secret_name(provider["id"]))
+    return saved or env_key(provider.get("vendor"))[1]
+
+
 def auth_headers(api_style, key):
     if not key:
         return {}
@@ -129,13 +160,14 @@ def host_url(url):
     return re.sub(r"//host\.docker\.internal(?=[:/])", "//127.0.0.1", url)
 
 
-def list_models(base_url, api_style, key, timeout=20):
-    """GET <base>/models. Returns sorted model ids; raises with a readable message on auth or network errors."""
+def list_models(base_url, api_style, key, timeout=20, headers=None):
+    """GET <base>/models. Returns sorted model ids; raises with a readable message on auth or network errors.
+    headers: the provider's extra headers, sent along with the key."""
     url = host_url(base_url).rstrip("/")
     url = f"{url}/v1/models" if api_style == "anthropic" and not url.endswith("/v1") else f"{url}/models"
     t0 = time.time()
     try:
-        r = httpx.get(url, headers=auth_headers(api_style, key), timeout=timeout, params={"limit": 1000}
+        r = httpx.get(url, headers={**auth_headers(api_style, key), **(headers or {})}, timeout=timeout, params={"limit": 1000}
                       if api_style == "anthropic" else None)
     except httpx.HTTPError as e:
         raise ConnectionError(f"could not reach {url}: {type(e).__name__}") from e

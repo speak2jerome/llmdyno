@@ -409,6 +409,16 @@ export class Client {
     return this.call("system.get_specs", { refresh });
   }
 
+  /** The server machine in a stable shape (summary_version 1): os, cpu, ram_gb, gpus, primary_gpu, docker, notes. */
+  machine(refresh = false): Promise<Json> {
+    return this.call("system.machine_summary", { refresh });
+  }
+
+  /** Where the server keeps things: data folder, run proxy script, llama.cpp, ports, harness images, API version. */
+  paths(): Promise<Json> {
+    return this.call("system.runtime_paths");
+  }
+
   /** Live GPU usage on the server. */
   gpu(): Promise<Json> {
     return this.call("system.system_gpu");

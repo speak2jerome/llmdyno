@@ -6,9 +6,85 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While LLMDyno is 0.x, a minor release (0.2.0) may change the HTTP API, the data folder layout or the database schema.
 Schema changes always ship with an automatic migration; a data folder written by a newer release is refused rather
 than modified. Patch releases (0.1.1) never change the API, the data folder or the schema: they fix bugs, and may
-update packaging, documentation and metadata.
+update packaging, documentation and metadata. The public Python API has its own version, `llmdyno.API_VERSION`
+(1.0 from 0.7.0): its major part changes only when something is removed or changed incompatibly, after a deprecation.
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-07
+
+These changes come from building an application on LLMDyno. They make it a foundation other projects can rely on:
+a versioned public API, keys in the system's key store, and Claude's newest models working through every harness.
+
+### Added
+
+- **A stable public API for applications** (see the new guide, Building on LLMDyno):
+  - `llmdyno.API_VERSION` ("1.0") versions the public Python API separately from the package. A test compares every
+    public name and signature with a saved snapshot, so the API can't change without the version moving with it.
+  - `Profile.launch_spec(harness)` says how LLMDyno would run a profile, for applications that schedule their own
+    agents: the llama-server command line, the run proxy's script and environment, and the harness's files,
+    environment and commands. Also `llmdyno profile launch-spec`, `GET /api/profiles/{id}/launch-spec` and
+    `launchSpec()` in the JavaScript client. The API key is never included over HTTP.
+  - `Provider.cloud_model(model)` makes a profile on a provider you already have.
+  - Providers take extra `headers` sent with every request (a workspace id, a gateway's routing header):
+    `add_provider(headers=)`, `Provider.update(headers=)`. Auth headers are refused there; the key stays separate.
+  - `llmdyno.paths()` (data folder, run proxy script, llama.cpp, ports, harness images) and `llmdyno.machine()`, a
+    machine summary with a version number of its own, from Python, the command line, the web API and JavaScript.
+  - `llmdyno.session_keys({provider: key})` hands keys over for the process without writing them anywhere, for
+    applications with a vault of their own.
+- **Keys in the system's key store on macOS and Linux:** the Keychain and the Secret Service (through `keyring`, now a
+  dependency there), one entry per data folder. Keys saved in plain text by older versions move there the first time
+  they are read. `LLMDYNO_SECRETS` picks a backend (`dpapi`, `keyring`, `file`, `memory`); with `memory` nothing is
+  written and providers without a saved key use their vendor's environment variable. A "Key storage" row on the Setup
+  page and in `llmdyno doctor` says where keys are.
+- **Trusted networks:** `llmdyno serve --host 0.0.0.0 --trust 192.168.1.0/24` (or `--trust private`, or
+  `LLMDYNO_TRUSTED_NETWORKS`) lets machines on networks you control use LLMDyno without the token. Only direct requests
+  to an IP address or a local host name count, so proxies and DNS rebinding still need it.
+- `llmdyno token --show` prints the existing token and `--link` a sign-in link for the running server.
+- Benchmarks can set `reference_command` (and `reference_timeout_s`): validation runs it on the reference solution,
+  offline in the sandbox, before grading it, for tasks whose grader reads what the solution produces.
+- The fit check, the profile check and the plan preflight check that the installed llama.cpp knows the model's
+  architecture and tokenizer, and say so before you download a model it can't load.
+- A "Docker buildx" row on the Setup page when the plugin is missing.
+- **Keeping llama.cpp current.** llama.cpp ships new builds every day, and LLMDyno only picked the newest one when it
+  first installed it. Now it compares the build in use with the newest release (asked of GitHub at most every six
+  hours). From about a week behind (200 builds) the Setup page offers "Update to b…", `llmdyno doctor` lists it and
+  a plan's preflight warns. `llmdyno.update_llama_cpp()` (`llmdyno update-llama-cpp`) installs the newest release of
+  the same build and switches to it, keeping the previous LLMDyno-installed build and deleting older ones;
+  `llama_cpp_status()` (`GET /api/system/llama-cpp`) says where you stand. Updates wait while a model is loaded.
+- Every local run records the llama.cpp build it used (`snapshot.llama_cpp`).
+
+### Changed
+
+- **Dependencies are version ranges instead of exact pins** (FastAPI, uvicorn, SQLAlchemy, pydantic, httpx, psutil,
+  python-multipart), tested at both ends, so LLMDyno installs next to an application's own packages.
+- Database schema 2 adds the providers' `headers` column; data folders are upgraded automatically.
+- `llmdyno token` without `--data` or `LLMDYNO_DATA` acts on the data folder of the server running on this machine,
+  says which folder it used, and asks for `--data` when several servers run with different folders.
+- The quick fit's speed projection counts a fixed cost per layer, and leaves out draft heads (MTP, EAGLE) shipped next
+  to a model. It projected up to 3,600 tokens/s for some models; on the models we measured it is now within 10%.
+- Draft heads are listed apart from the quants in a repository, refused by the fit check, and skipped when a folder
+  is imported.
+
+### Fixed
+
+- **Claude Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5, Fable and Mythos** refused every request that asked
+  for a thinking budget (400). The run proxy and LLMDyno's own calls now send adaptive thinking to those models,
+  with the profile's reasoning effort as `output_config.effort`. Which models need it is asked of the provider's Models
+  API and cached for a week. The proxy also drops `disabled` thinking for models that refuse it.
+- A changed system prompt or an edited earlier turn made Claude refuse a conversation whose history held signed
+  thinking blocks. The proxy now removes those blocks, sends the request once more, and keeps them out of later
+  requests in the run.
+- `llmdyno setup` and image builds failed with exit code 125 on Docker without buildx (Homebrew's docker, some Linux
+  packages). Builds now work without it, and a failing build reports Docker's last lines with what to do.
+- `Benchmark.validate()` graded a reference solution's files without running it, so tasks whose grader reads the
+  solution's outputs always failed validation.
+- With FastAPI 0.13x and later, the library's remote mode found no API routes, and the parity check and the JavaScript
+  client generator saw none either: newer FastAPI keeps included routers nested.
+
+### Security
+
+- On macOS and Linux, API keys are no longer kept in plain text when a key store is available.
 
 ## [0.6.3] - 2026-11-22
 
@@ -313,7 +389,8 @@ First public release.
   title follow it.
 - Bundled sample results: 15 configurations × 5 tasks on an RTX 5080, judged by two models.
 
-[Unreleased]: https://github.com/speak2jerome/llmdyno/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/speak2jerome/llmdyno/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/speak2jerome/llmdyno/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/speak2jerome/llmdyno/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/speak2jerome/llmdyno/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/speak2jerome/llmdyno/compare/v0.6.0...v0.6.1

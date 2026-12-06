@@ -2,6 +2,7 @@
 from pathlib import Path
 from .. import config, db, events, jobs, memory, profiles
 from ..hub import hf
+from ..inference import llamacpp
 from ..system import specs as sysspecs
 from .. import errors
 from ._common import OS_NAME, _context_table, _full_meta, _get
@@ -44,8 +45,15 @@ def hub_estimate(body: dict):
     if not v:
         raise errors.http(404, "variant not found")
     meta = hf.remote_meta(repo, v)
+    if hf.is_draft_arch(meta.get("arch")):
+        raise errors.http(409, f"{v['files'][0]['path']} is a draft head for speculative decoding "
+                               f"({meta.get('arch')}), not a model to run on its own")
     params = profiles.merge(profiles.default_local(meta), body.get("params") or {})
     chk = memory.check(meta, params, sysspecs.detect(), os_name=OS_NAME)
+    support = llamacpp.arch_support(meta)
+    if support["supported"] is False:
+        chk.setdefault("warnings", []).insert(0, memory.warning("danger", "llama_cpp_arch", support["note"]))
+    chk["llama_cpp"] = support
     return {"meta": _meta_public(meta), "params": params, "check": chk,
             "contexts": _context_table(meta, params)}
 

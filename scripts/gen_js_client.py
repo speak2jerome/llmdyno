@@ -33,24 +33,28 @@ def ts_type(field) -> str:
     return "string"
 
 
+def required(field) -> bool:
+    """Whether a route parameter must be given (older FastAPI has field.required, newer only its field_info)."""
+    if hasattr(field, "required"):
+        return bool(field.required)
+    info = getattr(field, "field_info", None)
+    return bool(info.is_required()) if info is not None and hasattr(info, "is_required") else False
+
+
 def fields_by_route():
     """(METHOD, path) -> {param: (required, ts type)} for the server's routes."""
-    from fastapi.routing import APIRoute
-
-    from llmdyno.server import app
+    from llmdyno.api.introspect import api_routes
     out = {}
-    for r in app.routes:
-        if not isinstance(r, APIRoute):
-            continue
+    for path, r in api_routes():
         info = {}
         for p in r.dependant.path_params:
             info[p.name] = (True, "string")
         for p in r.dependant.query_params:
-            info[p.name] = (bool(p.required), ts_type(p))
+            info[p.name] = (required(p), ts_type(p))
         for p in r.dependant.body_params:
-            info[p.name] = (bool(p.required), "Record<string, unknown>")
+            info[p.name] = (required(p), "Record<string, unknown>")
         for m in r.methods - {"HEAD"}:
-            out[(m, r.path)] = info
+            out[(m, path)] = info
     return out
 
 

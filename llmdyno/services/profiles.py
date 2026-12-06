@@ -134,6 +134,10 @@ def check_profile(body: dict):
     bench_list = [benches.get(b) for b in body.get("benchmark_ids", []) if b]
     chk = memory.check(m["meta"], params, sysspecs.detect(force=bool(body.get("exact"))),
                        fit=fit if fit and fit.get("devices") else None, os_name=OS_NAME, benchmarks=bench_list)
+    support = llamacpp.arch_support(m["meta"])
+    if support["supported"] is False:
+        chk["warnings"].insert(0, memory.warning("danger", "llama_cpp_arch", support["note"]))
+    chk["llama_cpp"] = support
     if fit and fit.get("devices") and body.get("profile_id"):
         with db.Session() as s:
             obj = s.get(db.Profile, body["profile_id"])
@@ -176,3 +180,79 @@ def import_profile(body: dict):
         return create_profile({"kind": "cloud", "name": body["name"], "provider_id": prov.id,
                                "remote_model": body.get("remote_model"), "params": body["params"],
                                "pricing": body.get("pricing") or {}, "notes": body.get("notes", "")})
+
+
+def launch_spec(pid: str, harness: str = "pi", proxy: str = "llmdyno-proxy", session_id: str = "llmdyno",
+                port: int | None = None, include_key: bool = False):
+    """How to run a profile with a harness outside LLMDyno's own runner, built from the same functions a benchmark run
+    uses: the llama-server command line (local profiles), the run proxy's script and environment, and the harness's
+    files, environment and commands. include_key adds the provider's API key; it is only honoured in-process (the web
+    API never returns keys). spec_version changes only when the shape does."""
+    from ..harnesses import catalog
+    from ..llm import ledger_dir, ledger_spent
+    from ..runner import executor, sandbox
+    try:
+        prof, model, prov = executor.load_profile(pid)
+    except KeyError as e:
+        raise errors.http(404, f"no profile {pid}") from e
+    try:
+        h = catalog.get(harness, executor.custom_harnesses())
+    except KeyError as e:
+        raise errors.http(404, f"no harness {harness}") from e
+    try:
+        upstream, style, model_name, key = executor.endpoint(prof, model, prov, h)
+    except ValueError as e:
+        raise errors.http(409, str(e)) from e
+    p = prof["params"] or {}
+    out = {"spec_version": 1, "llmdyno_version": __version__, "kind": prof["kind"], "api_style": style,
+           "model_name": model_name, "local": None, "provider": None, "thinking": None, "effort": None}
+    if prof["kind"] == "local":
+        if not model:
+            raise errors.http(409, f"the profile {prof['name']!r} has no model file any more")
+        path = Path(model["local_dir"]) / model["files"][0]
+        lport = int(port or config.get("llama_port"))
+        host = sandbox.llama_bind_host()
+        try:
+            args, problem = llamacpp.server_args(path, profiles.launch_params(p), lport, host), None
+        except (RuntimeError, ValueError, errors.LLMDynoError) as e:    # no llama.cpp: the rest still holds
+            args, problem = None, str(e)
+        out["local"] = {"model_path": str(path), "model_exists": path.exists(), "model": model["name"],
+                        "quant": model.get("quant"),
+                        "server": {"args": args, "error": problem, "host": host, "port": lport,
+                                   "llama_dir": llamacpp.installed().get("dir")},
+                        "llama_cpp": llamacpp.arch_support(model.get("meta"))}
+        upstream = f"http://host.docker.internal:{lport}"
+        ledgers = []
+    else:
+        if not key and prov and prov["vendor"] not in _keyless():
+            raise errors.http(409, f"no API key is saved for {prov['name']}")
+        thinking, effort = executor.thinking_settings(prof, prov, style, upstream, model_name, key)
+        out.update(thinking=thinking, effort=effort)
+        ledgers = [{"name": f"provider_{prov['id']}", "budget": prov["budget_usd"]}] \
+            if prov and prov["vendor"] != "custom" else []
+        out["provider"] = {"id": prov["id"], "name": prov["name"], "vendor": prov["vendor"],
+                           "budget_usd": prov["budget_usd"], "spent_usd": round(ledger_spent(prov["id"]), 6)} \
+            if prov else None
+    env = sandbox.proxy_env(upstream, style, prof.get("pricing") if prof["kind"] != "local" else None, ledgers,
+                            executor.provider_headers(prov), prof["kind"] == "local", out["thinking"], out["effort"],
+                            writer=proxy)
+    out["proxy"] = {"script": str(sandbox.PROXY_DIR / "llm_proxy.py"), "dir": str(sandbox.PROXY_DIR), "alias": proxy,
+                    "port": 8081, "upstream": upstream, "env": env, "ledger_dir": str(ledger_dir()),
+                    "mounts": {"/logs": "where proxy.jsonl and transcript.jsonl are written",
+                               "/budget": "ledger_dir", "/app": "dir (read-only)"}}
+    if include_key:
+        out["proxy"]["key"] = key or ""
+    rc = executor.run_ctx(prof, style, model_name, proxy, session_id)
+    out["profile"] = {"id": prof["id"], "name": prof["name"], "kind": prof["kind"], "params": p,
+                      "pricing": prof.get("pricing") or {}, "remote_model": prof.get("remote_model") or None,
+                      "ctx": rc.ctx, "max_tokens": rc.max_tokens}
+    out["harness"] = {"id": h.id, "name": h.name, "version": h.version, "image": h.image(), "api_style": style,
+                      "apis": list(h.apis), "multi_stage": h.multi_stage, "tool_style": getattr(h, "tool_style", "native"),
+                      "home": catalog.HOME, "workspace": catalog.WORKSPACE, "files": h.files(rc), "env": h.env(rc),
+                      "command_first": h.command(rc, 1, 2), "command_continue": h.command(rc, 2, 2)}
+    return out
+
+
+def _keyless():
+    from ..providers import registry
+    return registry.KEYLESS

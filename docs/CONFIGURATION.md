@@ -25,7 +25,7 @@ What is inside:
 |---|---|
 | `llmdyno.db` | The SQLite database: models, profiles, providers, harnesses, plans, runs, reviews and jobs. The `-wal` and `-shm` files next to it belong to it. |
 | `settings.json` | Settings you changed from their defaults (see below). |
-| `secrets.json` | API keys, the Hugging Face and Artificial Analysis keys and the remote access token. Encrypted with Windows DPAPI for your Windows user; on Linux and macOS the file is readable only by you (mode 600). |
+| `secrets.json` | API keys, the Hugging Face and Artificial Analysis keys and the remote access token, or, where they live in the system keyring, only a note that they exist. See [Secrets](#secrets). |
 | `models/` | Downloaded GGUF files, one folder per Hugging Face repository. Change it with the `models_dir` setting. |
 | `runs/<plan>/<run>/` | One folder per run: the agent's `workspace/`, `transcript.jsonl` (what the model saw and said), `proxy.jsonl` (every API request with tokens, timing and cost), `result.json` (scores), and the harness's stdout and stderr per stage. Change it with the `runs_dir` setting. |
 | `runs/<plan>/gpu_<profile>.jsonl`, `server_<profile>.log` | GPU telemetry and the llama-server log while that profile was loaded. |
@@ -42,8 +42,9 @@ To back up LLMDyno, copy the whole folder while it is not running. To start fres
 folder. A data folder written by a newer LLMDyno is refused rather than modified, and an older one is migrated
 automatically when it is opened.
 
-`secrets.json` on Windows can only be decrypted by the Windows user who wrote it. If you copy the folder to another
-machine or user, add the keys again on the Providers and Settings pages.
+Keys don't travel with the folder: on Windows, `secrets.json` can only be decrypted by the Windows user who wrote it,
+and on macOS and Linux the keys are in that user's keyring. If you copy the folder to another machine or user, add the
+keys again on the Providers and Settings pages.
 
 ## Settings
 
@@ -89,7 +90,11 @@ These can be read but not changed through the API (edit `settings.json` while LL
 | `LLMDYNO_TOKEN` | library, CLI, JS client | The access token for that server (printed once on the server when it is made; `llmdyno token --rotate` makes a new one). |
 | `LLMDYNO_PYTHON` | `npx llmdyno` | A Python interpreter to try first when the launcher looks for an installed LLMDyno (before `py -3`, `python` and `python3`, and before falling back to uv or pipx). |
 | `LLMDYNO_LAUNCHER_DRY_RUN` | `npx llmdyno` | Set to `1` to print the command the launcher would run instead of running it. |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`, `MINIMAX_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `CEREBRAS_API_KEY` | `cloud_model()` | The provider's key when `cloud_model()` gets no `api_key=`. When the variable is set it replaces a saved key, and it is saved, encrypted, in the data folder for the web app to use too. |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`, `MINIMAX_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `CEREBRAS_API_KEY` | app, library, CLI | A provider's key. A provider with no saved key uses its vendor's variable at the moment it needs a key, without saving it (the Providers page shows the key as `$VARIABLE`). `cloud_model()` without `api_key=` also saves the variable's value as the provider's key, replacing a saved one. |
+| `LLMDYNO_SECRETS` | app, library, CLI | Where keys are kept: `auto` (the default: DPAPI, the Keychain or the Secret Service, else a file), `keyring`, `file`, `dpapi`, or `memory`, which writes no key anywhere. See [Secrets](#secrets). |
+| `LLMDYNO_TRUSTED_NETWORKS` | server | Networks whose machines may use the server without the token, as `llmdyno serve --trust` sets it: `192.168.1.0/24,10.0.0.5`, or `private`. See [Remote mode](REMOTE.md#a-trusted-network). |
+| `LLMDYNO_ALLOWED_HOSTS` | server | Host names, besides IP addresses and local names, that machines on a trusted network may use for the server, comma-separated. |
+| `LLMDYNO_SERVERS_DIR` | CLI | Where running servers register (default `~/.llmdyno/servers`), so `llmdyno token` finds a running server's data folder. |
 | `LITELLM_API_KEY` or `LITELLM_MASTER_KEY` | `litellm_model()` | The key for a LiteLLM proxy. |
 | `HF_TOKEN` | model downloads | Used through `huggingface_hub` when it is installed (the `hub` extra) and no token is saved in Settings, as is the token from `hf auth login`. |
 | `LOCALAPPDATA`, `XDG_DATA_HOME` | app | Where the default data folder goes on Windows and Linux. |
@@ -107,8 +112,28 @@ starts (the run proxy and agent sandboxes). You don't set them.
 
 ## Secrets
 
-API keys, the Hugging Face token, the Artificial Analysis key and the remote access token are kept in `secrets.json`,
-not in `settings.json` or the database. Only the run proxy container receives a provider's real key; agents in the
-sandbox get a placeholder and have no internet access. The access token for remote clients is printed once, when it
-is made (by `llmdyno serve --host 0.0.0.0` or `llmdyno token`); `llmdyno token --rotate` replaces it and prints the new
-one, and the old one stops working at once. See [Remote mode](REMOTE.md).
+API keys, the Hugging Face token, the Artificial Analysis key and the remote access token are kept by the system, never
+in `settings.json`, the database or logs:
+
+| System | Where keys are kept |
+|---|---|
+| Windows | `secrets.json` in the data folder, encrypted with DPAPI for your Windows user. |
+| macOS | The login Keychain (service "LLMDyno"). `secrets.json` only notes which keys exist. |
+| Linux with a desktop | The Secret Service (GNOME Keyring, KWallet), the same way. |
+| Linux without one (servers, CI, containers) | `secrets.json` in plain text, readable only by your user (mode 600). `llmdyno doctor` and the Setup page warn about it. |
+| `LLMDYNO_SECRETS=memory`, anywhere | Nowhere: keys last as long as the process. Providers use their vendors' environment variables, and programs can hand keys over with `llmdyno.session_keys()`. |
+
+`llmdyno doctor` shows which one is in use ("Key storage"). Keys an older LLMDyno stored in plain text move into the
+Keychain or Secret Service the first time they are read. The macOS and Linux keyrings are reached through the
+`keyring` package, which LLMDyno installs there. Each data folder has its own entries, so two folders never share a
+key. Only the run proxy container receives a provider's real key; agents in the
+sandbox get a placeholder and have no internet access. The access token for remote clients is printed when it is made
+(by `llmdyno serve --host 0.0.0.0` or `llmdyno token`); `llmdyno token --show` prints it again, `--link` prints a
+sign-in link, and `--rotate` replaces it (the old one stops working at once). See [Remote mode](REMOTE.md).
+
+## Running servers
+
+`llmdyno serve` records itself in `~/.llmdyno/servers/<port>.json` (its process, port, address and data folder) and
+removes the record when it stops. `llmdyno token` uses it: without `--data` or `LLMDYNO_DATA`, it acts on the data
+folder of the server running on this machine, says which folder it used, and asks you to choose with `--data` when
+several servers use different folders.

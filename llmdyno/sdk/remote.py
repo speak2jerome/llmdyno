@@ -35,12 +35,8 @@ def route_table() -> dict[str, Any]:
     it always matches this version (the server's routes call services with the same parameter names)."""
     if _ROUTES:
         return _ROUTES
-    from fastapi.routing import APIRoute
-
-    from ..server import app
-    for r in app.routes:
-        if not isinstance(r, APIRoute):
-            continue
+    from ..api.introspect import api_routes
+    for path, r in api_routes():
         try:
             m = re.search(r"svc_(\w+)\.(\w+)\(", inspect.getsource(r.endpoint))
         except (OSError, TypeError):
@@ -51,7 +47,7 @@ def route_table() -> dict[str, Any]:
         where.update({p.name: "query" for p in r.dependant.query_params})
         where.update({p.name: "body" for p in r.dependant.body_params})
         method = sorted(r.methods - {"HEAD"})[0]
-        _ROUTES[f"{m.group(1)}.{m.group(2)}"] = (method, r.path, where)
+        _ROUTES[f"{m.group(1)}.{m.group(2)}"] = (method, path, where)
     _ROUTES["benchmarks.import_benchmark_zip"] = ("POST", "/api/upload/benchmark", {"data": "file"})
     return _ROUTES
 

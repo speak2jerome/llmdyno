@@ -3,6 +3,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -61,22 +62,33 @@ def kill(name):
     sh(["docker", "rm", "-f", name], timeout=60)
 
 
+def proxy_env(upstream, api_style, prices=None, ledgers=None, extra_headers=None, compat_local=False, thinking=None,
+              effort=None, writer="proxy"):
+    """The environment llm_proxy.py runs with, without the key (UPSTREAM_API_KEY). Shared by the runner and
+    Profile.launch_spec(), so anything that runs the proxy itself configures it exactly as a benchmark run does.
+    thinking: "adaptive" when an Anthropic model refuses thinking budgets (the proxy rewrites them), "budget", or None;
+    effort: the profile's reasoning effort, sent as output_config.effort to models that think adaptively."""
+    env = {"UPSTREAM": upstream, "API_STYLE": api_style, "PROXY_LOG": "/logs/proxy.jsonl",
+           "TRANSCRIPT": "/logs/transcript.jsonl",
+           "LEDGERS": json.dumps([{"name": lg["name"], "budget": lg["budget"]} for lg in ledgers or []]),
+           "LEDGER_DIR": "/budget", "LEDGER_WRITER": writer,
+           "PROXY_IDLE_TIMEOUT": str(int(config.get("proxy_idle_timeout_s") or 900)),
+           "EXTRA_HEADERS": json.dumps(extra_headers or {}), "COMPAT_LOCAL": "1" if compat_local else "0",
+           "ANTHROPIC_THINKING": thinking or "", "EFFORT": effort or ""}
+    for k, v in (prices or {}).items():
+        env[f"PRICE_{k.upper()}"] = str(v or 0)
+    return env
+
+
 def start_proxy(name, logs_dir, upstream, api_style, key=None, prices=None, ledgers=None, extra_headers=None,
-                compat_local=False):
+                compat_local=False, thinking=None, effort=None):
     """Start the logging proxy for one run. Returns the alias agents use on the internal network."""
     kill(name)
     logs_dir = Path(logs_dir)
     logs_dir.mkdir(parents=True, exist_ok=True)
     ledger_dir = config.DATA / "ledgers"
     ledger_dir.mkdir(parents=True, exist_ok=True)
-    env = {"UPSTREAM": upstream, "API_STYLE": api_style, "PROXY_LOG": "/logs/proxy.jsonl",
-           "TRANSCRIPT": "/logs/transcript.jsonl",
-           "LEDGERS": json.dumps([{"name": lg["name"], "budget": lg["budget"]} for lg in ledgers or []]),
-           "LEDGER_DIR": "/budget", "LEDGER_WRITER": name,
-           "PROXY_IDLE_TIMEOUT": str(int(config.get("proxy_idle_timeout_s") or 900)),
-           "EXTRA_HEADERS": json.dumps(extra_headers or {}), "COMPAT_LOCAL": "1" if compat_local else "0"}
-    for k, v in (prices or {}).items():
-        env[f"PRICE_{k.upper()}"] = str(v or 0)
+    env = proxy_env(upstream, api_style, prices, ledgers, extra_headers, compat_local, thinking, effort, writer=name)
     envf = tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8")
     try:
         for k, v in env.items():
@@ -196,6 +208,23 @@ def grade(bench, workspace, stage, timeout_s=None):
                 break
     return {"grader_error": (p.stderr or p.stdout)[-1500:], "correctness": 0.0, "instruction_following": 0.0,
             "tests_total": 0, "tests_passed": 0}
+
+
+def run_in_workspace(workspace, command, timeout_s=600, image=None):
+    """Run a shell command in a workspace, in a fresh offline sandbox container (the workspace is changed in place).
+    Used to produce a reference solution's outputs before it is graded. Returns {exit_code, output}."""
+    image = image or SANDBOX
+    uid = []
+    if IS_LINUX:                          # files written in the container stay the user's
+        uid = ["--user", f"{os.getuid()}:{os.getgid()}"]
+    args = ["docker", "run", "--rm", "--network", "none", "--memory", "8g", "--label", "org.llmdyno.role=grader",
+            *uid, "-v", f"{host_path(workspace)}:/workspace", "-w", "/workspace", image, "bash", "-c",
+            f"timeout {int(timeout_s)} bash -c {shlex.quote(command)}"]
+    try:
+        p = sh(args, timeout=timeout_s + 120)
+    except subprocess.TimeoutExpired:
+        return {"exit_code": 124, "output": f"timed out after {timeout_s} s"}
+    return {"exit_code": p.returncode, "output": ((p.stdout or "") + (p.stderr or ""))[-3000:]}
 
 
 def analyze_quality(bench, workspace):

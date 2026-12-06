@@ -12,11 +12,32 @@ def list_vendors():
 
 def _provider_out(p):
     d = dict(p)
-    d["has_key"] = secrets.has(providers.secret_name(p["id"]))
-    d["key_hint"] = secrets.masked(providers.secret_name(p["id"]))
+    saved = secrets.has(providers.secret_name(p["id"]))
+    var = None if saved else providers.env_key(p["vendor"])[0]
+    d["has_key"] = saved or bool(var)
+    d["key_source"] = "saved" if saved else (f"env:{var}" if var else None)     # env: read when used, never saved
+    d["key_hint"] = secrets.masked(providers.secret_name(p["id"])) if saved else (f"${var}" if var else None)
     from .. import llm
     d["spent_usd"] = round(llm.ledger_spent(p["id"]), 6)
     return d
+
+
+def _clean_headers(h):
+    """A provider's extra headers: names and values as strings. Auth headers are refused here, because the key has its
+    own encrypted store."""
+    if h is None:
+        return {}
+    if not isinstance(h, dict):
+        raise errors.http(400, "headers must be an object of header names and values")
+    out = {}
+    for k, v in h.items():
+        k = str(k).strip()
+        if not k or any(c in k for c in " :\r\n"):
+            raise errors.http(400, f"bad header name {k!r}")
+        if k.lower() in ("authorization", "x-api-key", "api-key", "proxy-authorization"):
+            raise errors.http(400, f"{k} carries the key: save the key with the provider's key setting instead")
+        out[k] = str(v)
+    return out
 
 
 def list_providers():
@@ -40,7 +61,7 @@ def create_provider(body: dict):
     pid = db.new_id("prov")
     with db.Session() as s:
         s.add(db.Provider(id=pid, vendor=vendor["id"], name=(body.get("name") or vendor["name"]).strip(), base_url=base,
-                          api_style=style, budget_usd=budget))
+                          api_style=style, budget_usd=budget, headers=_clean_headers(body.get("headers"))))
         s.commit()
     if body.get("api_key"):
         secrets.set(providers.secret_name(pid), body["api_key"])
@@ -69,6 +90,8 @@ def patch_provider(pid: str, body: dict):
             if not body["base_url"].startswith(("http://", "https://")):
                 raise errors.http(400, "base URL must start with http:// or https://")
             obj.base_url = body["base_url"].strip()
+        if "headers" in body:
+            obj.headers = _clean_headers(body["headers"])
         s.commit()
     return _provider_out(_get(db.Provider, pid))
 
@@ -86,11 +109,11 @@ def del_provider_key(pid: str):
 
 def test_provider(pid: str):
     p = _get(db.Provider, pid)
-    key = secrets.get(providers.secret_name(pid))
+    key = providers.provider_key(p)
     if not key and p["vendor"] not in providers.KEYLESS:
         raise errors.http(400, "add an API key first")
     try:
-        res = providers.list_models(p["base_url"], p["api_style"], key)
+        res = providers.list_models(p["base_url"], p["api_style"], key, headers=p.get("headers") or {})
         ok, err = True, None
     except (PermissionError, ConnectionError) as e:
         res, ok, err = {"models": [], "latency_ms": None}, False, str(e)

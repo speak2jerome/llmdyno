@@ -111,7 +111,7 @@ Besides the operations below, the server answers:
 | Route | Python | Command | JavaScript |
 |---|---|---|---|
 | `GET /api/profiles` | `llmdyno.list_profiles()` | `llmdyno list-profiles` | `dyno.api.profiles.listProfiles()` |
-| `POST /api/profiles` | `llmdyno.cloud_model()`<br>`llmdyno.local_model()` | `llmdyno cloud-model`<br>`llmdyno local-model` | `dyno.api.profiles.createProfile()` |
+| `POST /api/profiles` | `llmdyno.cloud_model()`<br>`llmdyno.local_model()`<br>`Provider.cloud_model()` | `llmdyno cloud-model`<br>`llmdyno local-model`<br>`llmdyno provider cloud-model` | `dyno.api.profiles.createProfile()` |
 | `POST /api/profiles/check` | `Profile.check()` | `llmdyno profile check` | `dyno.api.profiles.checkProfile()` |
 | `GET /api/profiles/defaults` | `llmdyno.profile_defaults()` | `llmdyno profile-defaults` | `dyno.api.profiles.profileDefaults()` |
 | `POST /api/profiles/import` | `llmdyno.import_profile()` | `llmdyno import-profile` | `dyno.api.profiles.importProfile()` |
@@ -120,6 +120,7 @@ Besides the operations below, the server answers:
 | `PATCH /api/profiles/{pid}` | `Profile.update()` | `llmdyno profile update` | `dyno.api.profiles.patchProfile()` |
 | `POST /api/profiles/{pid}/duplicate` | `Profile.duplicate()` | `llmdyno profile duplicate` | `dyno.api.profiles.duplicateProfile()` |
 | `GET /api/profiles/{pid}/export` | `Profile.export()` | `llmdyno profile export` | `dyno.api.profiles.exportProfile()` |
+| `GET /api/profiles/{pid}/launch-spec` | `Profile.launch_spec()` | `llmdyno profile launch-spec` | `dyno.api.profiles.launchSpec()` |
 | `POST /api/profiles/{pid}/smoke` | `Profile.test()` | `llmdyno profile test` | `dyno.api.profiles.smokeProfile()` |
 
 ## Providers
@@ -195,7 +196,10 @@ Besides the operations below, the server answers:
 | `GET /api/system/active` | `llmdyno.active_work()` | `llmdyno active-work` | `dyno.api.system.systemActive()` |
 | `POST /api/system/cleanup` | `llmdyno.cleanup()` | `llmdyno cleanup` | `dyno.api.system.cleanupContainers()` |
 | `GET /api/system/deps` | `llmdyno.doctor()` | `llmdyno doctor` | `dyno.api.system.getDeps()` |
-| `POST /api/system/deps/{dep_id}/action` | `llmdyno.setup()`<br>`llmdyno.start_docker()`<br>`llmdyno.repair_docker()`<br>`llmdyno.install_docker()`<br>`llmdyno.use_llama_cpp()` | `llmdyno setup`<br>`llmdyno start-docker`<br>`llmdyno repair-docker`<br>`llmdyno install-docker`<br>`llmdyno use-llama-cpp` | `dyno.api.system.depAction()` |
+| `POST /api/system/deps/{dep_id}/action` | `llmdyno.setup()`<br>`llmdyno.start_docker()`<br>`llmdyno.repair_docker()`<br>`llmdyno.install_docker()`<br>`llmdyno.update_llama_cpp()`<br>`llmdyno.use_llama_cpp()` | `llmdyno setup`<br>`llmdyno start-docker`<br>`llmdyno repair-docker`<br>`llmdyno install-docker`<br>`llmdyno update-llama-cpp`<br>`llmdyno use-llama-cpp` | `dyno.api.system.depAction()` |
 | `GET /api/system/gpu` | `llmdyno.gpu_usage()` | `llmdyno gpu-usage` | `dyno.api.system.systemGpu()` |
+| `GET /api/system/llama-cpp` | `llmdyno.llama_cpp_status()` | `llmdyno llama-cpp-status` | `dyno.api.system.llamaCppStatus()` |
+| `GET /api/system/machine` | `llmdyno.machine()` | `llmdyno machine` | `dyno.api.system.machineSummary()` |
 | `POST /api/system/panic` | `llmdyno.panic()` | `llmdyno panic` | `dyno.api.system.systemPanic()` |
+| `GET /api/system/paths` | `llmdyno.paths()` | `llmdyno paths` | `dyno.api.system.runtimePaths()` |
 | `GET /api/system/specs` | `llmdyno.specs()` | `llmdyno specs` | `dyno.api.system.getSpecs()` |

@@ -130,6 +130,24 @@ test("Profile.check() returns a rejected promise for a cloud profile instead of 
   assert.equal(seen.length, 0);
 });
 
+test("launchSpec(), machine() and paths() reach their routes, leaving out options not given", async () => {
+  const { fn, seen } = fakeFetch(() => json({ spec_version: 1 }));
+  const c = new Client("http://box", { fetch: fn });
+  const p = new Profile(c, { id: "prof_1", name: "qwen", kind: "local" });
+  assert.equal((await p.launchSpec()).spec_version, 1);
+  await p.launchSpec("opencode", { sessionId: "chat-42", port: 9000 });
+  await c.machine(true);
+  await c.paths();
+  assert.equal(seen[0].url.pathname, "/api/profiles/prof_1/launch-spec");
+  assert.equal(seen[0].url.search, "?harness=pi");
+  assert.equal(new URLSearchParams(seen[1].url.search).get("session_id"), "chat-42");
+  assert.equal(new URLSearchParams(seen[1].url.search).get("port"), "9000");
+  assert.equal(new URLSearchParams(seen[1].url.search).get("proxy"), null);
+  assert.equal(seen[2].url.pathname, "/api/system/machine");
+  assert.equal(seen[2].url.search, "?refresh=true");
+  assert.equal(seen[3].url.pathname, "/api/system/paths");
+});
+
 test("cloudModel() rejects unknown settings before calling anything that changes the server", async () => {
   const { fn, seen } = fakeFetch(() => json([{ id: "openai", name: "OpenAI" }]));
   const c = new Client("http://box", { fetch: fn });
