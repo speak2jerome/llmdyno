@@ -94,8 +94,10 @@ overflow into system memory and the model runs several times slower); **Out of m
 
 ## Cloud providers
 
-The API accounts LLMDyno can use. Keys are encrypted with DPAPI on Windows and kept in a file only you can read on
-Linux and macOS; they only ever reach the per-run proxy.
+The API accounts LLMDyno can use. Keys are kept in the system's key store (DPAPI on Windows, the Keychain on macOS, the
+Secret Service on Linux; the Setup page's Key storage row says which) and only ever reach the per-run proxy. Extra
+headers sent with every request to a provider (a workspace id, a gateway's routing header) are set from Python or the
+command line (`Provider.update(headers=…)`), not on this page.
 
 - **Add provider** shows the vendors: OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot (Kimi), Z.ai (GLM),
   Alibaba Qwen, MiniMax, xAI, Mistral, OpenRouter, Groq, Together AI, Fireworks AI, Cerebras, a LiteLLM proxy, or any
@@ -135,7 +137,9 @@ profile; the same model or provider must exist here.
   CPU"), tight headroom, context above the training length or below what the benchmarks need, a quantized V cache
   without flash attention, very low-bit quants, a chat template without tool support, too small an output limit for a
   thinking model, and more.
-- **Cloud settings**: context window, output limit, reasoning effort (None to Max), temperature and API style.
+- **Cloud settings**: context window, output limit, reasoning effort (None to Max), temperature and API style. For
+  Claude models that only take adaptive thinking (Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5, Fable, Mythos),
+  the reasoning effort is sent as the API's effort level, whatever the harness asks for.
   **Pricing** per million tokens for input, cached input and output, with **Look up price** (OpenRouter's catalog).
   **Cost estimate** shows what each built-in benchmark would cost.
 - **Save & test** saves and runs the **quick test**: for a local model it loads the model and measures load time, real
@@ -279,4 +283,6 @@ results are kept, downloads pause and can be resumed, and requests already sent 
 ## Opening it from another machine
 
 When the server was started with `llmdyno serve --host 0.0.0.0`, the dashboard on another machine asks for the access
-token once ("Connect to this LLMDyno") and keeps it in that browser. See [Remote mode](REMOTE.md).
+token once ("Connect to this LLMDyno") and keeps it in that browser. `llmdyno token --link` on the server prints a link
+that signs in directly, and on a network started with `--trust` the dashboard doesn't ask at all. See
+[Remote mode](REMOTE.md).

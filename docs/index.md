@@ -41,6 +41,9 @@ results.plot.leaderboard()
     - your own LangGraph or other agent, Inspect AI, and pytest and CI.
 - **[Remote mode](REMOTE.md)**: run it on the GPU box, drive it from your laptop.
 - **[JavaScript and TypeScript](JAVASCRIPT.md)**: `npx llmdyno`, the npm client, and benchmarking your own TypeScript agent.
+- **[Building on LLMDyno](BUILDING_ON.md)**: for applications built on top of it: the versioned public API
+  (`llmdyno.API_VERSION`), launch specs for your own orchestration, keys from your own vault, and how the run proxy
+  keeps Claude's newest models working.
 - **[Benchmarks](BENCHMARKS.md)** and **[Harnesses](HARNESSES.md)**: what is measured, and how to add your own.
 - **[Configuration](CONFIGURATION.md)** and **[Troubleshooting](TROUBLESHOOTING.md)**: the data folder, settings and
   environment variables, and what to do when something goes wrong.

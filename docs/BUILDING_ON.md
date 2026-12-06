@@ -120,6 +120,9 @@ with llmdyno.session_keys({"anthropic": vault.get("anthropic"), "prov_8f2c…": 
 | Describe the machine | `llmdyno.machine()`: OS, CPU, RAM, GPUs with memory and bandwidth, Docker with buildx |
 | Follow a plan | `llmdyno.plan(id).refresh().to_dict()`, `llmdyno.watch(plan)` |
 
+[examples/build_on_llmdyno.py](https://github.com/speak2jerome/llmdyno/blob/main/examples/build_on_llmdyno.py) puts
+the version check, `machine()`, `paths()`, `llama_cpp_status()` and `launch_spec()` together in one short script.
+
 ## Coming from internals
 
 If your integration used LLMDyno's internals, these are the public replacements:

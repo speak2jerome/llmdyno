@@ -55,7 +55,7 @@ On another machine, start the server with `llmdyno serve --host 0.0.0.0` and pas
 
 | Option | Default | What it does |
 |---|---|---|
-| `token` | `LLMDYNO_TOKEN` | The server's access token. Not needed on the server's own machine. |
+| `token` | `LLMDYNO_TOKEN` | The server's access token (`llmdyno token --show` on the server). Not needed on the server's own machine, or from a network the server trusts (`llmdyno serve --trust`). |
 | `timeoutMs` | `120000` | How long one request may take. Long work runs as jobs, so requests are short. |
 | `fetch` | the global `fetch` | A `fetch` to use instead, for tests or proxies. |
 | `WebSocket` | the global `WebSocket` | A WebSocket class for live events. Without one, `watch()` polls. |
@@ -107,7 +107,7 @@ before anything changes on the server.
 
 | Option | What it does |
 |---|---|
-| `apiKey` | The provider's key. It is saved on the server (encrypted with DPAPI on Windows, in a file only the server's user can read on Linux and macOS), never sent back, and only used by the run proxy. It replaces a saved key. Without it the server uses the key it has. |
+| `apiKey` | The provider's key. It is saved in the server's key store (DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux), never sent back, and only used by the run proxy. It replaces a saved key. Without it the server uses the key it has. |
 | `budgetUsd` | The provider's hard spend cap, shared by every model of that provider. A new provider gets $5. On an existing provider this changes its cap. |
 | `pricing` | `"auto"` (default) looks the price up in OpenRouter's catalog; or `{ input, output, cached }` in dollars per million tokens. |
 | `name` | The profile's name. Default: model, vendor and reasoning effort. |

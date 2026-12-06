@@ -50,8 +50,8 @@ llmdyno (FastAPI, runs natively on the host: it needs the GPU, the disk and Dock
    └── sample/      the bundled round 1 results
 frontend/          the React UI; `npm run build` writes llmdyno/web/static, which is committed
 js/                the npm package: the TypeScript client and the npx launcher
-<data folder>/llmdyno.db — profiles, providers, plans, runs, reviews, jobs
-<data folder>/runs/<plan>/<run>/ — workspace, proxy logs, transcript stream, grader output
+<data folder>/llmdyno.db: profiles, providers, plans, runs, reviews, jobs
+<data folder>/runs/<plan>/<run>/: workspace, proxy logs, transcript stream, grader output
 ```
 
 The data folder is `./data` in a git checkout and a per-user folder otherwise; [Configuration](CONFIGURATION.md)

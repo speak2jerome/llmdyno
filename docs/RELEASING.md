@@ -106,7 +106,15 @@ publishes with provenance. Setup, once:
 
 After that, every tag publishes to npm as well, and no token is stored. A pre-release version (`0.7.0-rc.1`) goes
 out under the `next` tag, so `npm install llmdyno` keeps getting the latest release. npm's page may also list a
-`0.0.0-stage` version: that is a placeholder npm made for the package's staged publishing, not a release.
+`0.0.0-stage` version: that is a placeholder npm made for the package's staged publishing, not a release. It is
+deprecated (since 7 December 2026), so npm warns anyone who installs it and points them to the current version.
+
+## The public API version
+
+`llmdyno.API_VERSION` (in `llmdyno/sdk/__init__.py`) versions the Python API separately from the package. When a
+change adds a public name or argument, bump its minor part; when it removes or changes one, deprecate first and bump
+the major part in a later release. Then run `python scripts/snapshot_public_api.py` and commit
+`tests/fixtures/public_api.json`; `tests/test_public_api.py` fails until the two agree.
 
 ## What CI checks
 

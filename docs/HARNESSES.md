@@ -141,7 +141,12 @@ Add an instance to `BUILTIN` at the bottom of the file, a row to the table above
 ## Rules every adapter follows
 
 - **Never put a real key in a sandbox.** Use a placeholder; the proxy replaces the `Authorization` / `x-api-key`
-  header with the real key.
+  header with the real key, and adds the provider's extra headers.
+- **Leave Claude's thinking settings to the proxy.** A harness that speaks the Anthropic API can send whatever thinking
+  settings it likes. For models that only take adaptive thinking (Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5,
+  Fable, Mythos) the proxy rewrites thinking budgets to `{"type": "adaptive"}`, adds the profile's reasoning effort as
+  `output_config.effort`, and repairs a request the API refuses for a stale thinking signature. No adapter code is
+  needed for any of it.
 - **Non-interactive and auto-approving.** The harness must not wait for input (stdin is `/dev/null`) and must be
   allowed to run shell commands and edit files.
 - **Offline.** The sandbox has no internet. Anything the harness needs at run time must be installed in the image.

@@ -74,8 +74,18 @@ It uses only `fetch` and `WebSocket`. Other runtimes that have both, such as Bun
 tested. In a browser it works only on pages that the LLMDyno server serves itself, because the server sends no CORS
 headers.
 
-On another machine, start the server with `llmdyno serve --host 0.0.0.0`. Then connect with its access token:
-`connect("http://gpu-box:8777", { token })`.
+On another machine, start the server with `llmdyno serve --host 0.0.0.0`. Then connect with its access token
+(`llmdyno token --show` prints it): `connect("http://gpu-box:8777", { token })`. On a network you control,
+`llmdyno serve --host 0.0.0.0 --trust 192.168.1.0/24` lets its machines in without one.
+
+## Run profiles with your own orchestration
+
+An application can use LLMDyno's profiles, run proxy and harnesses while scheduling agents itself.
+`profile.launchSpec("pi")` returns the llama-server command line for a local profile, the run proxy's script and
+environment (including the thinking settings Claude's newest models need), and the harness's files, environment and
+commands. API keys never come back over HTTP. `dyno.machine()` describes the server's hardware in a stable shape, and
+`dyno.paths()` says where it keeps things. See
+[Building on LLMDyno](https://speak2jerome.github.io/llmdyno/BUILDING_ON/).
 
 ## Benchmark your own TypeScript agent
 

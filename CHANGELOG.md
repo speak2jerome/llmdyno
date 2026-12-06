@@ -11,6 +11,17 @@ update packaging, documentation and metadata. The public Python API has its own 
 
 ## [Unreleased]
 
+### Added
+
+- `examples/build_on_llmdyno.py`: the API version check, `machine()`, `paths()`, `llama_cpp_status()` and
+  `launch_spec()` in one script that needs no Docker, GPU or keys.
+
+### Changed
+
+- The README, the npm README and every guide describe 0.7.0: key storage, trusted networks, the API version, launch
+  specs, Claude thinking through the proxy, dependency ranges and llama.cpp updates. Statements left over from 0.6
+  (dependencies pinned to exact versions, keys encrypted only on Windows) are gone.
+
 ## [0.7.0] - 2026-12-07
 
 These changes come from building an application on LLMDyno. They make it a foundation other projects can rely on:

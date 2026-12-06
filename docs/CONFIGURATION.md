@@ -1,7 +1,7 @@
 # Configuration
 
-LLMDyno keeps everything it knows in one data folder: the database, your settings, encrypted API keys, downloaded
-models and every run's files. This page covers where that folder is, what is in it, the settings you can change, and
+LLMDyno keeps everything it knows in one data folder: the database, your settings, downloaded models and every run's
+files. API keys go to the system's key store (see [Secrets](#secrets)). This page covers where that folder is, what is in it, the settings you can change, and
 the environment variables LLMDyno reads.
 
 ## The data folder
@@ -87,7 +87,7 @@ These can be read but not changed through the API (edit `settings.json` while LL
 |---|---|---|
 | `LLMDYNO_DATA` | app, library, CLI | The data folder (see above). |
 | `LLMDYNO_URL` | library, CLI, JS client | A LLMDyno server to drive instead of this machine, such as `http://gpu-box:8777`. The JS client defaults to `http://127.0.0.1:8777`. |
-| `LLMDYNO_TOKEN` | library, CLI, JS client | The access token for that server (printed once on the server when it is made; `llmdyno token --rotate` makes a new one). |
+| `LLMDYNO_TOKEN` | library, CLI, JS client | The access token for that server (printed on the server when it is made; `llmdyno token --show` prints it again, `--rotate` makes a new one). |
 | `LLMDYNO_PYTHON` | `npx llmdyno` | A Python interpreter to try first when the launcher looks for an installed LLMDyno (before `py -3`, `python` and `python3`, and before falling back to uv or pipx). |
 | `LLMDYNO_LAUNCHER_DRY_RUN` | `npx llmdyno` | Set to `1` to print the command the launcher would run instead of running it. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`, `MINIMAX_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `CEREBRAS_API_KEY` | app, library, CLI | A provider's key. A provider with no saved key uses its vendor's variable at the moment it needs a key, without saving it (the Providers page shows the key as `$VARIABLE`). `cloud_model()` without `api_key=` also saves the variable's value as the provider's key, replacing a saved one. |

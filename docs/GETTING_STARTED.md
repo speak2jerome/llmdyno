@@ -23,10 +23,10 @@ python -m venv llmdyno-env
 llmdyno-env/bin/pip install llmdyno           # Windows: llmdyno-env\Scripts\pip install llmdyno
 ```
 
-LLMDyno pins its own dependencies (FastAPI, SQLAlchemy, pydantic, …) to exact versions, so give it its own environment
-rather than installing it into one you use for other work. Optional extras add charts, data frames, notebooks and
-experiment tracking, for example `pip install "llmdyno[plot,data]"`; [Integrations](INTEGRATIONS.md#install) lists
-them all.
+Its dependencies (FastAPI, SQLAlchemy, pydantic, …) are version ranges, tested at both ends, so it also fits into an
+environment you use for other work. Optional extras add charts, data frames, notebooks and experiment tracking, for
+example `pip install "llmdyno[plot,data]"`; [Integrations](INTEGRATIONS.md#install) lists them all. On macOS and Linux
+it also installs `keyring`, so API keys go to the Keychain or the Secret Service.
 
 Other ways to install it:
 
@@ -76,7 +76,7 @@ The **Setup** page (or `llmdyno doctor` in a terminal) shows what is in place. W
 | Sandbox image | about 1.6 GB, 3 to 6 minutes | every run |
 | Code-quality image | about 0.2 GB | the code-quality score (recommended) |
 | At least one harness image | 1 to 4 minutes each | every run; Pi is the default |
-| llama.cpp | one download | local models only; LLMDyno picks the build for your OS, CPU and GPU |
+| llama.cpp | one download | local models only; LLMDyno picks the build for your OS, CPU and GPU, and offers updates once it is a week behind |
 
 From a terminal or Python, one call installs whatever is missing and skips the rest:
 

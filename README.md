@@ -70,7 +70,9 @@ a model failed.
 - Detects CPU features (AVX2/AVX-512 on x86-64; NEON, dot product, i8mm and SVE on ARM), RAM, NVIDIA/AMD/Intel/Apple
   GPUs, driver, CUDA version, disks and Docker on Windows, Linux and macOS.
 - Installs a matching prebuilt [llama.cpp](https://github.com/ggml-org/llama.cpp) build for your OS and CPU
-  architecture (CUDA 12/13, Metal, Vulkan, ROCm, SYCL, OpenVINO, OpenCL for Adreno, or CPU), or uses yours.
+  architecture (CUDA 12/13, Metal, Vulkan, ROCm, SYCL, OpenVINO, OpenCL for Adreno, or CPU), or uses yours. When
+  llama.cpp moves on (it ships new builds daily), the Setup page offers a one-click update, and every run records the
+  build it used.
 - On Apple Silicon it plans memory around the GPU's share of unified memory (the Metal working-set limit), not the
   whole RAM, and tells you how to raise that limit.
 
@@ -80,7 +82,10 @@ a model failed.
   recurrent and MLA layers), compute buffers and CUDA overhead. Checked against `llama-fit-params`: mean error -4 MiB,
   worst case 66 MiB across 84 configurations.
 - Warnings before you run: out of memory, **VRAM spilling into shared memory**, CPU offload, context shorter than the
-  task needs, risky KV quantization, missing tool-calling support. Most come with a one-click fix.
+  task needs, risky KV quantization, missing tool-calling support, and a model architecture your llama.cpp build
+  can't load yet. Most come with a one-click fix.
+- A decode-speed projection from your GPU's memory bandwidth, which leaves out the draft heads (MTP, EAGLE) some
+  repositories ship next to the model.
 
 <img src="https://raw.githubusercontent.com/speak2jerome/llmdyno/main/docs/images/profile-editor.png" alt="LLM profile editor with live VRAM projection, spill warning and context chart" width="100%">
 
@@ -90,7 +95,10 @@ A quick test loads the model and measures real VRAM, decode speed and tool calli
 **Cloud providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot (Kimi), Z.ai, Qwen, MiniMax, xAI, Mistral,
 OpenRouter, Groq, Together, Fireworks, Cerebras, a LiteLLM proxy, or any OpenAI-compatible endpoint (Ollama,
 LM Studio, vLLM, SGLang, llama-server). Keys stay on your machine, in the system's key store (DPAPI on Windows, the
-Keychain on macOS, the Secret Service on Linux), and never enter a sandbox. Spend caps per provider and per plan are enforced by a proxy, so a looping agent can't run up a bill.
+Keychain on macOS, the Secret Service on Linux), and never enter a sandbox. Spend caps per provider and per plan are
+enforced by a proxy, so a looping agent can't run up a bill. The same proxy keeps Claude's newest models working with
+every harness: it turns thinking budgets into adaptive thinking, sends the profile's reasoning effort, and recovers
+when a changed conversation invalidates earlier thinking.
 
 **Agent harnesses**: seven agent harnesses in offline Docker sandboxes, each run against the same tasks, plus custom
 harnesses from a manifest and your own Python or TypeScript agent (LangGraph, the OpenAI Agents SDK, the Vercel AI
@@ -113,7 +121,8 @@ a judge favours its own vendor's models.
 
 **Python API and command line**: `import llmdyno` and do all of the above from a script or notebook: `cloud_model()`,
 `local_model()`, `bench()`, `Results.to_pandas()`. Every call is also a `llmdyno` command. Same engine and data
-folder as the app, and it can drive LLMDyno on another machine.
+folder as the app, and it can drive LLMDyno on another machine. The public API is versioned (`llmdyno.API_VERSION`)
+and checked by the test suite, so applications can build on it.
 
 **JavaScript and TypeScript**: `npx llmdyno` starts it, and the `llmdyno` npm package is a typed client with every
 operation of the web API.
@@ -182,8 +191,9 @@ installs llama.cpp and builds the sandbox images. To start it again later:
 Want to look around first? **Settings → Sample results** loads the round-1 study below, so the dashboard has data
 before you run anything.
 
-Other commands: `llmdyno doctor` (check dependencies), `llmdyno setup` (install what is missing), `llmdyno specs`
-(print the detected hardware), `llmdyno --version`, and every library call as a command (`llmdyno list-models`,
+Other commands: `llmdyno doctor` (check dependencies), `llmdyno setup` (install what is missing),
+`llmdyno update-llama-cpp` (move to the newest llama.cpp release), `llmdyno specs` (print the detected hardware),
+`llmdyno --version`, and every library call as a command (`llmdyno list-models`,
 `llmdyno bench ...`, `llmdyno run transcript RUN_ID`, `--json` for scripts); `llmdyno --help` lists them, and the
 [command line reference](https://speak2jerome.github.io/llmdyno/reference/cli/) has them all. Data lives in `./data` inside the checkout, or for a pip
 install in `%LOCALAPPDATA%\LLMDyno`, `~/Library/Application Support/LLMDyno` or `~/.local/share/llmdyno`;
@@ -221,6 +231,10 @@ The library can do everything the dashboard does, and every call is also a comma
 
 With `llmdyno.connect("http://gpu-box:8777", token=...)` (after `llmdyno serve --host 0.0.0.0` there), it drives
 LLMDyno on another machine.
+
+Its dependencies are version ranges, tested at both ends, so it installs next to your own packages. An application
+can run LLMDyno's profiles with its own scheduling (`Profile.launch_spec()`), hand over keys from its own vault
+(`llmdyno.session_keys()`), and check the API version it was built for.
 
 See [the Python library and CLI](https://speak2jerome.github.io/llmdyno/LIBRARY/), [integrations](https://speak2jerome.github.io/llmdyno/INTEGRATIONS/) and
 [remote mode](https://speak2jerome.github.io/llmdyno/REMOTE/). Runnable examples and notebooks are in
@@ -429,6 +443,16 @@ Service (GNOME Keyring, KWallet) on Linux. On a machine without one, such as a h
 your user can read, and `llmdyno doctor` tells you. `LLMDYNO_SECRETS=memory` stores none at all. Only the per-run
 proxy container receives a key; agents get a placeholder key and have no internet access.
 
+### Does it work with the newest Claude models?
+Yes. Claude Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and the Fable and Mythos models refuse the thinking
+budgets most harnesses send. LLMDyno's proxy rewrites those requests to adaptive thinking with the profile's
+reasoning effort, so every harness works with them. Which models need it is asked of Anthropic's Models API.
+
+### Can I build my own application on LLMDyno?
+Yes; that is what the public API is for. It is versioned (`llmdyno.API_VERSION`) and guarded by a test, so a name
+can't change without notice. [Building on LLMDyno](https://speak2jerome.github.io/llmdyno/BUILDING_ON/) covers launch
+specs for your own orchestration, keys from your own vault, provider headers and the machine summary.
+
 ### Which harness should I use?
 Run the same models through several and compare; the dashboard has a harness comparison chart. In our smoke tests
 Pi, OpenCode, Qwen Code, Aider and mini-SWE-agent each passed 7/7 hidden tests with Qwen3.8 27B, and Crush and
@@ -458,9 +482,11 @@ Please report security issues privately as described in [SECURITY.md](https://gi
 
 ## Releases and versioning
 
-LLMDyno follows [Semantic Versioning](https://semver.org). It is in the 0.x series: minor releases may change the API,
-data layout or database schema (with automatic migrations), and patch releases only fix bugs. Every run records the
-LLMDyno version that produced it, and exports carry it in the file name. See [CHANGELOG.md](https://github.com/speak2jerome/llmdyno/blob/main/CHANGELOG.md) and
+LLMDyno follows [Semantic Versioning](https://semver.org). It is in the 0.x series: minor releases may change the
+data layout or database schema (with automatic migrations), and patch releases only fix bugs. The public Python API
+has its own version, `llmdyno.API_VERSION` (1.0 since LLMDyno 0.7): it changes incompatibly only in a new major
+version, after a deprecation. Every run records the LLMDyno version and, for local models, the llama.cpp build that
+produced it, and exports carry the version in the file name. See [CHANGELOG.md](https://github.com/speak2jerome/llmdyno/blob/main/CHANGELOG.md) and
 [docs/RELEASING.md](https://github.com/speak2jerome/llmdyno/blob/main/docs/RELEASING.md).
 
 ## Author

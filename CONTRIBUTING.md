@@ -53,11 +53,13 @@ And when you touch these areas:
 | the library's types | `pyright` (strict for `llmdyno/sdk` and `llmdyno/errors.py`, standard elsewhere) |
 | `examples/notebooks/` | `pytest --nbmake examples/notebooks -p no:llmdyno` |
 | `docs/` or `mkdocs.yml` | `mkdocs build --strict` (or `mkdocs serve` to preview) |
+| a public name or signature (anything in `llmdyno.__all__`) | bump `API_VERSION` in `llmdyno/sdk/__init__.py` (minor to add, major to remove or change), then `python scripts/snapshot_public_api.py` |
+| `pyproject.toml` dependencies | test the lowest allowed versions too: `uv pip install --resolution lowest-direct -e ".[dev]"` in a fresh venv, then `pytest` |
 | packaging | `python -m build && twine check dist/*` |
 
 The tests need no GPU, Docker or network. CI runs lint and tests on Linux, Windows and macOS, on x86-64 and ARM64,
-with Python 3.11 to 3.13; a second job adds every extra, pyright, the notebooks, the docs build and packaging checks;
-and two more test the JavaScript client (on Node 22 and 24, against a live server) and build the frontend.
+with Python 3.11 to 3.13; one job installs the oldest version of every dependency the ranges allow; another adds
+every extra, pyright, the notebooks, the docs build and packaging checks; and two more test the JavaScript client (on Node 22 and 24, against a live server) and build the frontend.
 [docs/RELEASING.md](docs/RELEASING.md#what-ci-checks) has the details.
 
 ## Rules the tests enforce
@@ -72,6 +74,8 @@ and two more test the JavaScript client (on Node 22 and 24, against a live serve
   and `mkdocs build --strict`).
 - **README links are absolute**, because the README is also the PyPI page (`tests/test_versioning.py`).
 - **The versions agree** across the Python package, the frontend, the JS client, `CITATION.cff` and `codemeta.json`.
+- **The public API only changes on purpose.** `tests/test_public_api.py` compares every public name and signature
+  with `tests/fixtures/public_api.json` and checks that `API_VERSION` moved with any change.
 
 ## What goes where
 
@@ -79,7 +83,8 @@ and two more test the JavaScript client (on Node 22 and 24, against a live serve
 |---|---|---|
 | Harness adapters | `llmdyno/harnesses/catalog.py` (add to `BUILTIN`), plus the README table and `NOTICE.md` | [docs/HARNESSES.md](docs/HARNESSES.md) |
 | Built-in benchmarks | `llmdyno/benchmarks/builtin/`, suites in `llmdyno/benchmarks/registry.py` | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |
-| Cloud provider presets | `llmdyno/providers/registry.py` (`VENDORS`), the key variable in `ENV_KEYS` in `llmdyno/sdk/profiles.py`, and the vendor list in the `cloud_model()` docstring | |
+| Cloud provider presets | `llmdyno/providers/registry.py` (`VENDORS`, and the key variable in `ENV_KEYS`), and the vendor list in the `cloud_model()` docstring | |
+| Run proxy | `llmdyno/proxy/` (standard library only: it runs in a container), with Anthropic request fixes in `anthropic_compat.py` | [docs/BUILDING_ON.md](docs/BUILDING_ON.md#the-run-proxy-and-claude) |
 | Memory projection | `llmdyno/memory.py` | re-run `scripts/calibrate_memory.py` on real GGUFs |
 | Library calls | `llmdyno/services/<area>.py` (the logic) and `llmdyno/sdk/<area>.py` (the library) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | JavaScript client | `js/src/` (`generated.ts` is generated) | [docs/JAVASCRIPT.md](docs/JAVASCRIPT.md) |

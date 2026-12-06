@@ -40,8 +40,9 @@ pip install llmdyno                      # add [pandas] for Results.to_pandas():
 ```
 
 Other extras add charts, notebooks, experiment tracking and more: see [Integrations](INTEGRATIONS.md#install). The
-core dependencies (FastAPI, SQLAlchemy, pydantic, …) are pinned to exact versions, so install LLMDyno in its own
-virtual environment rather than into a busy notebook environment.
+core dependencies (FastAPI, uvicorn, SQLAlchemy, pydantic, httpx, psutil, and `keyring` on macOS and Linux) are
+version ranges, tested at both their oldest and newest versions, so LLMDyno can share an environment with your
+notebook or application.
 
 Requirements are the same as for the app: Python 3.11+, Docker running (agents work in sandboxes), and for local models
 a GPU that llama.cpp supports. `import llmdyno` itself is instant and starts nothing; the first call opens the data
