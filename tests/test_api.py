@@ -68,7 +68,10 @@ def test_specs_survive_cpu_frequency_errors(monkeypatch):
 
     def broken():
         raise FileNotFoundError("'pmgr' entry was not found in AppleARMIODevice service")
-    monkeypatch.setattr(specs.psutil, "cpu_freq", broken)
+    monkeypatch.setattr(specs.psutil, "cpu_freq", broken, raising=False)
+    cpu = specs.cpu_info()
+    assert cpu["max_mhz"] is None and cpu["threads"]
+    monkeypatch.delattr(specs.psutil, "cpu_freq")          # psutil 7 on Apple Silicon has no cpu_freq at all
     cpu = specs.cpu_info()
     assert cpu["max_mhz"] is None and cpu["threads"]
 
