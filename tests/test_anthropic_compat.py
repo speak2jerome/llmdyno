@@ -121,11 +121,17 @@ def test_the_proxy_repairs_and_resends(monkeypatch, tmp_path):
         assert first["thinking"]["type"] == "enabled" and second["thinking"] == {"type": "adaptive"}
         assert second["output_config"] == {"effort": "high"}
         import time
-        for _ in range(50):                    # the proxy writes its log line just after the reply is sent
-            if (tmp_path / "proxy.jsonl").exists():
+        log = []
+        for _ in range(200):     # the proxy writes its log line just after the reply is sent: wait for a whole line,
+            try:                 # not just the file, which can exist (empty or half-written) a moment earlier
+                text = (tmp_path / "proxy.jsonl").read_text()
+                log = [json.loads(x) for x in text.splitlines() if x.strip()] if text.endswith("\n") else []
+            except (OSError, ValueError):
+                log = []
+            if log:
                 break
             time.sleep(0.05)
-        log = [json.loads(x) for x in (tmp_path / "proxy.jsonl").read_text().splitlines()]
+        assert log, "the proxy wrote no log line within 10 seconds"
         assert log[-1]["repaired"] == "thinking budget -> adaptive" and log[-1]["status"] == 200
         # what it learned is applied up front: the next request goes out right the first time
         n = len(_FakeAnthropic.seen)
