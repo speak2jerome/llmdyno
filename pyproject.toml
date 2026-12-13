@@ -67,7 +67,7 @@ Issues = "https://github.com/speak2jerome/llmdyno/issues"
 Zynxtech = "https://zynxtech.in/"
 
 [project.optional-dependencies]
-dev = ["pytest==8.3.4", "ruff==0.8.4"]
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
 # Integrations are optional; each import is lazy and a missing extra says what to install.
 pandas = ["pandas>=2.0"]
 data = ["pandas>=2.0", "polars>=1.0", "pyarrow>=15"]
