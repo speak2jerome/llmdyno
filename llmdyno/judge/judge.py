@@ -228,7 +228,7 @@ def run_judge(ctx):
         if prof["kind"] == "local":
             with executor.GPU_LOCK:
                 paths = [str(Path(model["local_dir"]) / f) for f in model["files"]]
-                llamacpp.server.start_profile(paths[0], profiles.launch_params(llamacpp.resolve(model["meta"], prof["params"])),
+                llamacpp.server.start_profile(paths[0], profiles.launch_params(llamacpp.resolve(model["meta"], prof["params"], model_files=llamacpp.model_files_of(model))),
                                               config.path("runs_dir") / "_judge" / f"server_{prof['id']}.log", ctx=ctx)
                 try:
                     for r in todo:

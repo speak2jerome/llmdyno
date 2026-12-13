@@ -1,2 +1,2 @@
 /** This package's version; scripts/bump_version.py keeps it equal to the Python package's. */
-export const VERSION = "0.8.0";
+export const VERSION = "0.9.0";

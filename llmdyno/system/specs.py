@@ -302,6 +302,36 @@ def shared_gpu_usage_mib():
     return adapters
 
 
+def process_vram_mib(pids):
+    """Dedicated VRAM each process holds, in MiB, for the processes that can be measured: {pid: MiB}. Windows reads
+    the per-process GPU counters (what Task Manager shows; nvidia-smi reports N/A for every process under the
+    Windows display driver); elsewhere nvidia-smi lists compute processes. Processes it can't measure are left out."""
+    pids = [int(p) for p in pids or []]
+    if not pids:
+        return {}
+    out = {}
+    if IS_WIN:
+        paths = ",".join(f"'\\GPU Process Memory(pid_{p}_*)\\Dedicated Usage'" for p in pids)
+        code, text, _ = run(["powershell", "-NoProfile", "-Command",
+                             f"(Get-Counter {paths} -ErrorAction SilentlyContinue).CounterSamples"
+                             " | ForEach-Object { $_.InstanceName + '=' + $_.CookedValue }"], timeout=30)
+        if code == 0:
+            for line in text.splitlines():
+                m = re.match(r"\s*pid_(\d+)_.*?=([\d.]+)", line)
+                if m:
+                    out[int(m.group(1))] = out.get(int(m.group(1)), 0) + round(float(m.group(2)) / 2**20)
+        return out
+    exe = shutil.which("nvidia-smi")
+    if exe:
+        code, text, _ = run([exe, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"])
+        if code == 0:
+            for line in text.splitlines():
+                f = [x.strip() for x in line.split(",")]
+                if len(f) >= 2 and f[0].isdigit() and re.fullmatch(r"[\d.]+", f[1]) and int(f[0]) in pids:
+                    out[int(f[0])] = out.get(int(f[0]), 0) + round(float(f[1]))
+    return out
+
+
 def disk_info():
     out = []
     seen = set()

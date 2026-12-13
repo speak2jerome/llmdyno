@@ -5,7 +5,6 @@ from pathlib import Path
 from .. import __version__, config, db, jobs, memory, profiles, smoke
 from ..benchmarks import registry as benches
 from ..inference import llamacpp
-from ..system import specs as sysspecs
 from .. import errors
 from ._common import OS_NAME, _context_table, _full_meta, _get, download
 
@@ -127,16 +126,20 @@ def check_profile(body: dict):
     if errs:
         return {"errors": errs}
     fit = None
+    # free memory counts this profile's own llama-server as free, so the editor's "Runs as" and check() don't show a
+    # worse placement because the model is loaded
+    specs, basis, key = llamacpp.placement_inputs(m, force=bool(body.get("exact")))
     if body.get("exact") and m["status"] == "ready" and llamacpp.installed()["installed"]:
         try:
             fit = llamacpp.fit_params(Path(m["local_dir"]) / m["files"][0],
-                                      profiles.launch_params(llamacpp.resolve(m["meta"], params)),
+                                      profiles.launch_params(llamacpp.resolve(m["meta"], params, specs,
+                                                                              llamacpp.model_files_of(m))),
                                       int(config.get("default_vram_margin_mib")))
         except Exception as e:  # noqa: BLE001 - fall back to the estimate
             fit = {"error": str(e)}
     bench_list = [benches.get(b) for b in body.get("benchmark_ids", []) if b]
-    chk = memory.check(m["meta"], params, sysspecs.with_live_vram(sysspecs.detect(force=bool(body.get("exact")))),
-                       fit=fit if fit and fit.get("devices") else None, os_name=OS_NAME, benchmarks=bench_list)
+    chk = memory.check(m["meta"], params, specs, fit=fit if fit and fit.get("devices") else None, os_name=OS_NAME,
+                       benchmarks=bench_list, basis=basis, stable_key=key)
     support = llamacpp.arch_support(m["meta"])
     if support["supported"] is False:
         chk["warnings"].insert(0, memory.warning("danger", "llama_cpp_arch", support["note"]))
@@ -217,7 +220,9 @@ def launch_spec(pid: str, harness: str = "pi", proxy: str = "llmdyno-proxy", ses
         host = sandbox.llama_bind_host()
         # the automatic settings (expert placement, MTP drafting, loading) are resolved for this machine now, the way
         # a benchmark run would resolve them, so an application gets the same speed from the same arguments
-        resolved = llamacpp.resolve(model.get("meta") or {}, p) if model.get("meta") else p
+        # sized against the machine, not against this profile's own server on `port` if it is already running
+        resolved = llamacpp.resolve(model.get("meta") or {}, p, model_files=llamacpp.model_files_of(model),
+                                    port=lport) if model.get("meta") else p
         try:
             args, problem = llamacpp.server_args(path, profiles.launch_params(resolved), lport, host), None
         except (RuntimeError, ValueError, errors.LLMDynoError) as e:    # no llama.cpp: the rest still holds
@@ -229,7 +234,7 @@ def launch_spec(pid: str, harness: str = "pi", proxy: str = "llmdyno-proxy", ses
                                    "llama_dir": llamacpp.installed().get("dir")},
                         "placement": {k: pl.get(k) for k in ("moe_placement", "n_cpu_moe", "n_layer", "moe_cache_mib", "mtp",
                                                              "mtp_draft_max", "load_mode", "cpu_tensors", "margin_mib",
-                                                             "notes")} if pl else None,
+                                                             "notes", "basis")} if pl else None,
                         "llama_cpp": llamacpp.arch_support(model.get("meta"))}
         upstream = f"http://host.docker.internal:{lport}"
         ledgers = []

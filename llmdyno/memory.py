@@ -241,10 +241,12 @@ def warning(level, code, text, fix=None):
     return {"level": level, "code": code, "text": text, "fix": fix}
 
 
-def check(meta, params, specs, fit=None, os_name="nt", benchmarks=None, caps=None):
+def check(meta, params, specs, fit=None, os_name="nt", benchmarks=None, caps=None, basis=None, stable_key=None):
     """Verdict + warnings. `fit` is an optional llama-fit-params result (exact, local files only). The profile's
     automatic settings (expert placement, MTP drafting, loading) are first resolved for this machine, and the result
-    describes that configuration: `params` is what llama-server will be started with, `placement` why."""
+    describes that configuration: `params` is what llama-server will be started with, `placement` why. Pass specs
+    from llamacpp.decision_basis() with its `basis`, and the model file as `stable_key`, so the answer doesn't change
+    because the profile's own server is loaded, nor with small drifts."""
     from .inference import placement as placement_mod
     from .system.specs import primary_gpu
 
@@ -259,8 +261,8 @@ def check(meta, params, specs, fit=None, os_name="nt", benchmarks=None, caps=Non
     if caps is None:
         caps = _installed_capabilities()
     asked = params
-    params = placement_mod.resolve(meta, params, free if g else 0, caps, ram_avail, unified=unified) if g else \
-        {**params, "placement": None}
+    params = placement_mod.resolve_stable(meta, params, free if g else 0, caps, ram_avail, unified=unified,
+                                          key=stable_key, basis=basis) if g else {**params, "placement": None}
     est = estimate(meta, params, overhead)
     exact = from_fit(fit, overhead) if fit else None
     mem = exact or est

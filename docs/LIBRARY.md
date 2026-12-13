@@ -145,6 +145,9 @@ context / after 15k tokens):
 | Qwen4-35B-A3B UD-IQ4_XS (MoE) | 77 / 79 (`n_cpu_moe=20`) | 172 / 161 (expert cache, MTP 2) | 1,010 → 650 |
 
 The expert cache makes prompts slower (the right column): for prompt-heavy work choose `moe_placement="layers"`.
+The answer doesn't change because the model is already running: the profile's own llama-server counts as free, and
+`check()["placement"]["basis"]` says what the answer was sized against. Set a setting back to automatic with `None`
+(`qwen4.update(mtp_draft_max=None)`).
 `check()` reports what auto resolves to (`check()["placement"]`), the projected speed and the prompt cost, and
 `test()` measures generation, prompt speed and the share of MTP drafts accepted:
 
@@ -518,7 +521,7 @@ with, so an error means the same thing from Python and over REST.
 | `Profile.launch_spec(harness)` | how to run the profile yourself (dict, `spec_version` 1) |
 | `paths()`, `machine()` | dicts |
 | `session_keys({provider: key})` | a context manager; keys last for the process |
-| `API_VERSION` | the public API's version, `"1.1"` |
+| `API_VERSION` | the public API's version, `"1.2"` |
 | `vendors()`, `lookup_price(vendor, model)` | lists and dicts |
 | `harness(id)`, `list_harnesses()`, `add_harness(manifest)` | `Harness` |
 | `list_benchmarks()`, `list_suites()`, `import_catalog()` | lists and dicts |
@@ -562,7 +565,7 @@ Everything in `llmdyno.__all__` (and the methods and properties of the objects i
 and names that start with an underscore, and everything under `llmdyno.services`, `llmdyno.api`, `llmdyno.secrets`
 and the engine packages, are internal.
 
-The public API has its own version, `llmdyno.API_VERSION` (`"1.0"` in LLMDyno 0.7, `"1.1"` since 0.8), separate from the package's:
+The public API has its own version, `llmdyno.API_VERSION` (`"1.0"` in LLMDyno 0.7, `"1.1"` in 0.8.0, `"1.2"` since 0.9.0), separate from the package's:
 
 - its **minor** part goes up when something is added;
 - its **major** part goes up only when something is removed or changes in a way that can break a caller, and only

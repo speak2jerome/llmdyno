@@ -192,8 +192,10 @@ def preflight(plan_spec):
                 support = llamacpp.arch_support(model["meta"])
                 if support["supported"] is False:
                     block.append({"level": "danger", "text": f"{prof['name']}: {support['note']}", "profile_id": pid})
-                chk = memory.check(model["meta"], prof["params"], spec_info, fit=prof.get("fit", {}).get("raw"),
-                                   os_name="nt" if sysspecs.IS_WIN else "posix", benchmarks=bl)
+                pspecs, pbasis, pkey = llamacpp.placement_inputs(model, specs=spec_info)
+                chk = memory.check(model["meta"], prof["params"], pspecs, fit=prof.get("fit", {}).get("raw"),
+                                   os_name="nt" if sysspecs.IS_WIN else "posix", benchmarks=bl, basis=pbasis,
+                                   stable_key=pkey)
                 row["memory"] = {"verdict": chk["verdict"], "headroom_mib": chk["headroom_mib"],
                                  "gpu_total": chk["memory"]["gpu_total"]}
                 for w in chk["warnings"]:
@@ -655,8 +657,9 @@ def execute_plan(ctx):
             try:
                 paths = [str(Path(model["local_dir"]) / f) for f in model["files"]]
                 # free VRAM changes with whatever else is open (browsers, games, overlays): re-check right before loading
-                live = memory.check(model["meta"], prof["params"], sysspecs.detect(force=True),
-                                    os_name="nt" if sysspecs.IS_WIN else "posix")
+                lspecs, lbasis, lkey = llamacpp.placement_inputs(model, force=True)
+                live = memory.check(model["meta"], prof["params"], lspecs, os_name="nt" if sysspecs.IS_WIN else "posix",
+                                    basis=lbasis, stable_key=lkey)
                 if live["verdict"] in ("spill", "oom") and not plan["options"].get("allow_spill"):
                     raise RuntimeError(
                         f"not enough free VRAM right now: this profile needs about {live['memory']['gpu_total'] / 1024:.1f} GB "

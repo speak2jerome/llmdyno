@@ -93,7 +93,11 @@ the free VRAM, the RAM and what the installed llama.cpp offers (read once per bu
 | `load_mode` | `auto` | `--load-mode none` when tensors live in RAM and the RAM holds them, else the memory map. |
 | `fit_margin_mib` | `1024` | VRAM every placement leaves free. Raise it if runs still spill on Windows; lower it on Linux, where running out fails loudly instead of slowing down. |
 
-The same profile can therefore run differently on another machine, or with a browser holding VRAM. Each run records
+The profile's own llama-server doesn't count against it: a server LLMDyno started, or the one on the profile's port
+serving its model file, counts as free, so checking or asking for a launch spec while the model runs gives the same
+answer as before it loaded. Answers are remembered in `<data>/cache/placements.json` and kept while the free memory
+stays close; `<data>/cache/llama_server.json` records the llama-server LLMDyno is running. Both are safe to delete.
+The same profile can still run differently on another machine, or with a browser or game holding VRAM. Each run records
 what it ran with (`snapshot.launch`: placement, cache size, MTP, loading) and the llama.cpp build, and the profile
 editor's **Runs as** line and `Profile.check()["placement"]` show it before you start. Details and measurements are in
 [the Library guide](LIBRARY.md#speed-mtp-drafting-the-expert-cache-and-loading).

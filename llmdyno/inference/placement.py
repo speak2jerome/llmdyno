@@ -158,6 +158,70 @@ def resolve(meta, params, free_mib, caps, ram_avail_mib=None, unified=False):
     return p
 
 
+# A remembered answer is kept while the basis stays near the one it was made for. Small drifts (the desktop taking
+# 100 MiB more, the few MiB a llama-server's own counter differs from an idle reading) must not flip the 256 MiB
+# rounding of the expert cache, which would make an application restart a running server for nothing. Less free
+# memory than this tolerance means other programs really took it, and the answer is made again; the spill margin
+# is never loosened by more than the decrease tolerance.
+STABLE_DECREASE_MIB = 256
+STABLE_INCREASE_MIB = 768
+STABLE_RAM_DECREASE_MIB = 2048
+STABLE_RAM_INCREASE_MIB = 8192
+RESOLVED_KEYS = ("moe_placement", "n_cpu_moe", "moe_cache_mib", "mtp", "mtp_draft_max", "spec_draft_ubatch",
+                 "load_mode", "cpu_tensors")
+
+
+def resolve_stable(meta, params, free_mib, caps, ram_avail_mib=None, unified=False, key=None, basis=None):
+    """resolve(), remembering the answer per model file (key) in <data>/cache/placements.json: the same settings,
+    llama.cpp features and roughly the same free memory return the same answer. The placement report carries the
+    basis it was made on (`basis`: vram_free_mib, ram_free_mib, excluded, reused)."""
+    import hashlib
+    import json
+    import time
+
+    from .. import config
+    fresh = resolve(meta, params, free_mib, caps, ram_avail_mib, unified)
+    basis = {**(basis or {}), "vram_free_mib": round(free_mib or 0),
+             "ram_free_mib": round(ram_avail_mib) if ram_avail_mib is not None else None}
+    if not key:
+        fresh["placement"] = {**fresh["placement"], "basis": {**basis, "reused": False}}
+        return fresh
+    sig = hashlib.sha1(json.dumps([{k: v for k, v in params.items() if k != "placement"},
+                                   {k: v for k, v in (caps or {}).items() if k != "assumed"}, bool(unified)],
+                                  sort_keys=True, default=str).encode()).hexdigest()
+    path = config.DATA / "cache" / "placements.json"
+    try:
+        store = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        store = {}
+    prev = store.get(str(key))
+    if prev and prev.get("sig") == sig and _within(free_mib, prev.get("vram"), STABLE_DECREASE_MIB,
+                                                    STABLE_INCREASE_MIB) and \
+            _within(ram_avail_mib, prev.get("ram"), STABLE_RAM_DECREASE_MIB, STABLE_RAM_INCREASE_MIB):
+        out = {**params, **prev["resolved"]}
+        out["placement"] = {**prev["placement"], "basis": {**basis, "reused": True,
+                                                           "decided_on": {"vram_free_mib": prev.get("vram"),
+                                                                          "ram_free_mib": prev.get("ram")}}}
+        return out
+    store[str(key)] = {"sig": sig, "vram": round(free_mib or 0),
+                       "ram": round(ram_avail_mib) if ram_avail_mib is not None else None,
+                       "resolved": {k: fresh.get(k) for k in RESOLVED_KEYS}, "placement": fresh["placement"],
+                       "at": time.time()}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(store), encoding="utf-8")
+    except OSError:
+        pass
+    fresh["placement"] = {**fresh["placement"], "basis": {**basis, "reused": False}}
+    return fresh
+
+
+def _within(now, then, decrease, increase):
+    if now is None or then is None:
+        return now is None and then is None
+    return then - decrease <= now <= then + increase
+
+
 def _min_cpu_layers(meta, q, budget, gpu_need):
     """Fewest layers whose experts must move to the CPU (--n-cpu-moe N) to fit."""
     n_layer = int(meta.get("n_layer") or 0)

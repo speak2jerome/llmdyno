@@ -123,7 +123,9 @@ def run(ctx):
             ctx.progress(0.05, "waiting for the GPU")
             with executor.GPU_LOCK:
                 spec = sysspecs.detect(force=True)
-                chk = memory.check(model["meta"], prof["params"], spec, os_name="nt" if sysspecs.IS_WIN else "posix")
+                pspecs, pbasis, pkey = llamacpp.placement_inputs(model, specs=spec)
+                chk = memory.check(model["meta"], prof["params"], pspecs, os_name="nt" if sysspecs.IS_WIN else "posix",
+                                   basis=pbasis, stable_key=pkey)
                 out["projected_gpu_mib"] = chk["memory"]["gpu_total"]
                 out["projected_decode_tps"] = chk.get("decode_tps_estimate")
                 before, shared0 = _gpu_used(), _shared()

@@ -276,3 +276,128 @@ def test_placement_checks_read_free_vram_now(monkeypatch):
     monkeypatch.setattr(sysspecs, "IS_MAC", False)
     live = sysspecs.with_live_vram(cached)
     assert live["gpus"][0]["vram_free_mib"] == 15703 and cached["gpus"][0]["vram_free_mib"] == 900   # a model unloaded since
+
+
+# ------------------------------------------------------------------ the answer doesn't change when the model is loaded
+class _FakeProc:
+    """A llama-server as psutil sees it: name, listening port, private memory."""
+
+    def __init__(self, pid, port, private_mib):
+        self.pid, self.info, self._port, self._private = pid, {"pid": pid, "name": "llama-server.exe"}, port, private_mib
+
+    def net_connections(self, kind="tcp"):
+        import collections
+
+        import psutil
+        addr = collections.namedtuple("addr", "ip port")("127.0.0.1", self._port)
+        return [collections.namedtuple("conn", "laddr status")(addr, psutil.CONN_LISTEN)]
+
+    def memory_full_info(self):
+        import collections
+        return collections.namedtuple("mfi", "uss")(self._private * 2**20)
+
+    def memory_info(self):
+        import collections
+        return collections.namedtuple("mi", "rss private")(self._private * 2**20 * 2, self._private * 2**20)
+
+
+def _machine(monkeypatch, tmp_path, free_mib, running=(), served="/models/qwen4-00001.gguf"):
+    """A 16 GB card with `free_mib` free now, the given llama-servers running, and /props answering `served`."""
+    import httpx
+    import psutil
+
+    from llmdyno import config
+    from llmdyno.system import specs as sysspecs
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(llamacpp, "capabilities", lambda: ALL)
+    monkeypatch.setattr(sysspecs, "with_live_vram", lambda s: s)
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: list(running))
+    monkeypatch.setattr(sysspecs, "process_vram_mib", lambda pids: {p.pid: p.vram for p in running if p.pid in pids})
+    monkeypatch.setattr(httpx, "get", lambda url, timeout=3: type("R", (), {"json": lambda self: {"model_path": served}})())
+    return {"gpus": [{"index": 0, "vendor": "NVIDIA", "name": "RTX", "vram_total_mib": 16303, "vram_free_mib": free_mib}],
+            "memory": {"available_bytes": 42 * GIB, "total_bytes": 64 * GIB}}
+
+
+def _server(pid=4242, port=18180, vram=14032, private=9000):
+    s = _FakeProc(pid, port, private)
+    s.vram = vram
+    return s
+
+
+def _flags(p):
+    return placement.flags(p, ALL)
+
+
+def test_the_answer_is_the_same_with_the_profiles_own_server_running(monkeypatch, tmp_path):
+    files = ["/models/qwen4-00001.gguf", "/models/qwen4-00002.gguf"]
+    m = meta()
+    idle = llamacpp.resolve(m, params(), _machine(monkeypatch, tmp_path, 15325), files, 18180)
+    assert idle["moe_placement"] == "cache" and idle["mtp"] == "on" and idle["load_mode"] == "none"
+    srv = _server()
+    loaded_specs = _machine(monkeypatch, tmp_path, 15325 - 14032, running=[srv])
+    loaded = llamacpp.resolve(m, params(), loaded_specs, files, 18180)
+    assert _flags(loaded) == _flags(idle)
+    b = loaded["placement"]["basis"]
+    assert b["excluded"][0]["pid"] == 4242 and b["excluded"][0]["why"] == "serves this profile's model"
+    assert b["vram_free_mib"] == 15325
+    # and without the remembered answer, worked out again from the basis alone
+    (tmp_path / "cache" / "placements.json").unlink()
+    assert _flags(llamacpp.resolve(m, params(), loaded_specs, files, 18180)) == _flags(idle)
+
+
+def test_memory_held_by_other_programs_still_counts(monkeypatch, tmp_path):
+    files = ["/models/qwen4-00001.gguf"]
+    m = meta()
+    idle = llamacpp.resolve(m, params(), _machine(monkeypatch, tmp_path, 15325), files, 18180)
+    # another app's server of another file on the same port: its 9 GB stays taken, and the answer gets smaller
+    other = _server(pid=777, vram=9000)
+    busy = llamacpp.resolve(m, params(), _machine(monkeypatch, tmp_path, 15325 - 9000, running=[other],
+                                                  served="C:/elsewhere/qwen4-00001.gguf"), files, 18180)
+    assert busy["placement"]["basis"]["excluded"] == []
+    assert (busy.get("moe_cache_mib") or 0) < idle["moe_cache_mib"]
+    # a server on a different port is not ours either, even for the same file
+    far = _server(pid=778, port=18999, vram=9000)
+    elsewhere = llamacpp.resolve(m, params(), _machine(monkeypatch, tmp_path, 15325 - 9000, running=[far]), files, 18180)
+    assert elsewhere["placement"]["basis"]["excluded"] == []
+
+
+def test_a_server_llmdyno_started_counts_as_free_whatever_it_serves(monkeypatch, tmp_path):
+    import json
+    srv = _server(pid=5150, port=18180)
+    specs = _machine(monkeypatch, tmp_path, 15325 - 14032, running=[srv], served="/models/another-model.gguf")
+    (tmp_path / "cache").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "cache" / "llama_server.json").write_text(json.dumps({"pid": 5150, "port": 18180,
+                                                                     "model": "/models/another-model.gguf"}))
+    out = llamacpp.resolve(meta(), params(), specs, ["/models/qwen4-00001.gguf"], 18180)
+    assert out["placement"]["basis"]["excluded"][0]["why"] == "started by LLMDyno"
+    assert out["moe_placement"] == "cache" and out["mtp"] == "on"
+
+
+def test_remembered_answers_survive_small_drifts_but_not_real_changes(monkeypatch, tmp_path):
+    from llmdyno import config
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    m, key = meta(), "/models/qwen4-00001.gguf"
+    first = placement.resolve_stable(m, params(), 15325, ALL, 42000, key=key)
+    near = placement.resolve_stable(m, params(), 15325 - 200, ALL, 41000, key=key)      # the desktop took 200 MiB
+    assert near["placement"]["basis"]["reused"] and _flags(near) == _flags(first)
+    taken = placement.resolve_stable(m, params(), 15325 - 2000, ALL, 42000, key=key)     # a game took 2 GB
+    assert not taken["placement"]["basis"]["reused"] and taken["moe_cache_mib"] < first["moe_cache_mib"]
+    changed = placement.resolve_stable(m, params(fit_margin_mib=2048), 15325, ALL, 42000, key=key)
+    assert not changed["placement"]["basis"]["reused"]                                  # a setting changed
+
+
+def test_per_process_vram_is_read_from_windows_counters(monkeypatch):
+    from llmdyno.system import specs as sysspecs
+    monkeypatch.setattr(sysspecs, "IS_WIN", True)
+    monkeypatch.setattr(sysspecs, "run", lambda args, timeout=15: (0, "pid_24816_luid_0x00000000_0x000166bf_phys_0="
+                                                                      "3848273920\npid_999_luid_x_phys_0=1048576\n", ""))
+    assert sysspecs.process_vram_mib([24816, 999]) == {24816: 3670, 999: 1}
+
+
+def test_update_can_reset_settings_with_an_empty_default():
+    from llmdyno.sdk import profiles as sdk_profiles
+    nullable = {k for k, v in profiles.LOCAL_DEFAULTS.items() if v is None}
+    assert sdk_profiles.LOCAL_RESETTABLE == nullable
+    assert sdk_profiles.CLOUD_RESETTABLE == {k for k, v in profiles.CLOUD_DEFAULTS.items() if v is None}
+    out = sdk_profiles.profile_params("local", {"mtp_draft_max": None, "ctx": None, "temperature": None})
+    assert out == {"mtp_draft_max": None, "sampling": {"temperature": None}}     # ctx None still means "not given"

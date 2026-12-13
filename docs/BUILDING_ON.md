@@ -14,7 +14,7 @@ oldest and the newest versions each range allows, so they fit next to an applica
 import llmdyno
 
 llmdyno.init("/srv/myapp/llmdyno-data")        # optional: a data folder of the application's own
-print(llmdyno.API_VERSION)                     # "1.1"
+print(llmdyno.API_VERSION)                     # "1.2"
 ```
 
 **Or keep it in its own environment** and call the command line with `--json`: every public call is a command
@@ -61,7 +61,7 @@ spec = llmdyno.profile("Qwen 27B 48k").launch_spec("pi", proxy="myapp-llm", sess
 |---|---|
 | `spec_version` | `1`. |
 | `kind`, `api_style`, `model_name` | Local or cloud, the API the harness speaks, and the model id to request (`local-model` for llama-server). |
-| `local` | For local profiles: the model file (`model_path`, `model_exists`), `server.args` (the full llama-server command line), `server.host` and `server.port`, `placement` (what the automatic settings resolved to: `moe_placement`, `n_cpu_moe`, `moe_cache_mib`, `mtp`, `mtp_draft_max`, `load_mode`, `cpu_tensors`, `margin_mib`, `notes`), and `llama_cpp` (whether the installed build knows the model's architecture). `server.args` is null with `server.error` set when llama.cpp isn't installed. |
+| `local` | For local profiles: the model file (`model_path`, `model_exists`), `server.args` (the full llama-server command line), `server.host` and `server.port`, `placement` (what the automatic settings resolved to: `moe_placement`, `n_cpu_moe`, `moe_cache_mib`, `mtp`, `mtp_draft_max`, `load_mode`, `cpu_tensors`, `margin_mib`, `notes`, and `basis`, the free memory it was sized against and the servers counted as free), and `llama_cpp` (whether the installed build knows the model's architecture). `server.args` is null with `server.error` set when llama.cpp isn't installed. |
 | `proxy` | The run proxy: `script` (llm_proxy.py, standard library only), `dir`, `alias` and `port`, `upstream`, and `env`, the environment to start it with: prices, budget ledgers, extra headers, and for Claude models the thinking settings below. `ledger_dir` is the host folder to mount at `/budget` so spend counts toward LLMDyno's budgets. |
 | `provider` | For cloud profiles: id, name, vendor, budget and spend so far. |
 | `thinking`, `effort` | For Claude models: `"adaptive"` when the model refuses thinking budgets, and the effort the proxy sends. |
@@ -70,10 +70,24 @@ spec = llmdyno.profile("Qwen 27B 48k").launch_spec("pi", proxy="myapp-llm", sess
 
 For local profiles, `server.args` carries the speed settings a benchmark run would use: MTP drafting with the model's
 own head, the MoE expert cache or layer placement, `--load-mode none` and CPU-side token tables (see
-[the Library guide](LIBRARY.md#speed-mtp-drafting-the-expert-cache-and-loading)). They are worked out from the VRAM
-free when you call `launch_spec()`, so call it before your own llama-server is loaded (stop it first when you change
-profiles), or the placement will plan around memory your server holds. If llama-server refuses to start with MTP
-drafting, drop `--spec-type draft-mtp` and the `--spec-draft-*` arguments; LLMDyno's own runner does that by itself.
+[the Library guide](LIBRARY.md#speed-mtp-drafting-the-expert-cache-and-loading)). They are sized against the
+machine, not against your own server: the llama-server listening on `port` that serves this profile's model file
+(asked through its `/props`), and any llama-server LLMDyno started itself, count as free, while memory held by other
+programs (the desktop, a game, another app's server) counts as taken. So asking again while the server from the last
+answer runs returns the same `server.args`, and comparing arguments to decide whether to restart is safe. Small
+drifts (the desktop taking a few hundred MiB) keep the remembered answer; a real change in what other programs hold
+gives a new one. `local.placement.basis` says what an answer was based on:
+
+```python
+spec["local"]["placement"]["basis"]
+# {"vram_free_mib": 15400, "ram_free_mib": 60024, "reused": False,
+#  "excluded": [{"pid": 15316, "port": 18180, "why": "serves this profile's model", "vram_mib": 14032, "ram_mib": 18081}]}
+```
+
+VRAM per process comes from Windows' GPU counters, or `nvidia-smi` on Linux; RAM is the server's private working
+set (available RAM already counts the model file's cache, so the RAM figure can be generous). If llama-server refuses
+to start with MTP drafting, drop `--spec-type draft-mtp` and the `--spec-draft-*` arguments; LLMDyno's own runner
+does that by itself.
 
 The API key is not in the spec. `launch_spec(include_key=True)` adds it as `proxy.key`, in-process only: over the web
 API keys never leave the server, so the call raises `ForbiddenError` there. Start the proxy with that key as

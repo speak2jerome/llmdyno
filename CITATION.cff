@@ -17,7 +17,7 @@ authors:
 repository-code: "https://github.com/speak2jerome/llmdyno"
 url: "https://zynxtech.in/projects/llmdyno/"
 license: MIT
-version: 0.8.0
+version: 0.9.0
 date-released: "2026-12-13"
 keywords:
   - large language models

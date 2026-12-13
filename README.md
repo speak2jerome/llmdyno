@@ -501,7 +501,7 @@ Please report security issues privately as described in [SECURITY.md](https://gi
 
 LLMDyno follows [Semantic Versioning](https://semver.org). It is in the 0.x series: minor releases may change the
 data layout or database schema (with automatic migrations), and patch releases only fix bugs. The public Python API
-has its own version, `llmdyno.API_VERSION` (1.0 in LLMDyno 0.7, 1.1 since 0.8): it changes incompatibly only in a new major
+has its own version, `llmdyno.API_VERSION` (1.0 in LLMDyno 0.7, 1.1 in 0.8.0, 1.2 since 0.9.0): it changes incompatibly only in a new major
 version, after a deprecation. Every run records the LLMDyno version and, for local models, the llama.cpp build that
 produced it, and exports carry the version in the file name. See [CHANGELOG.md](https://github.com/speak2jerome/llmdyno/blob/main/CHANGELOG.md) and
 [docs/RELEASING.md](https://github.com/speak2jerome/llmdyno/blob/main/docs/RELEASING.md).

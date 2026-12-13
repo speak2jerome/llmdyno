@@ -49,7 +49,12 @@ def hub_estimate(body: dict):
         raise errors.http(409, f"{v['files'][0]['path']} is a draft head for speculative decoding "
                                f"({meta.get('arch')}), not a model to run on its own")
     params = profiles.merge(profiles.default_local(meta), body.get("params") or {})
-    chk = memory.check(meta, params, sysspecs.with_live_vram(sysspecs.detect()), os_name=OS_NAME)
+    # when this quant is downloaded (and maybe running), its own server's memory counts as free, as in check()
+    with db.Session() as s:
+        local = next((db.row(m) for m in s.query(db.Model).all() if m.repo == repo and m.status == "ready"
+                      and (m.quant or "") in (v.get("quant") or vid, vid)), None)
+    specs, basis, key = llamacpp.placement_inputs(local)
+    chk = memory.check(meta, params, specs, os_name=OS_NAME, basis=basis, stable_key=key)
     support = llamacpp.arch_support(meta)
     if support["supported"] is False:
         chk.setdefault("warnings", []).insert(0, memory.warning("danger", "llama_cpp_arch", support["note"]))

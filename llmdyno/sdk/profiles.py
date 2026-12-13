@@ -20,6 +20,10 @@ LOCAL_PARAM_NAMES = {"ctx", "gpu_layers", "auto_fit", "fit_margin_mib", "n_cpu_m
                      "template_kwargs", "reasoning_budget", "max_output_tokens", "extra_args",
                      "mtp", "mtp_draft_max", "moe_placement", "moe_cache_mib", "load_mode"}
 SAMPLING_NAMES = {"temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty"}
+# settings whose default is empty: None given to update() resets them (tests/test_placement.py checks these against
+# the defaults table)
+LOCAL_RESETTABLE = {"mtp_draft_max", "moe_cache_mib", "threads", "batch", "ubatch", "reasoning_budget"}
+CLOUD_RESETTABLE = {"temperature", "top_p", "api_style"}
 CLOUD_PARAM_NAMES = {"ctx", "max_output_tokens", "reasoning_effort", "temperature", "top_p", "api_style", "extra_body"}
 
 
@@ -141,12 +145,15 @@ class Profile(Handle):
 
 
 def profile_params(kind: str, given: dict[str, Any]) -> dict[str, Any]:
-    """Library keyword arguments -> the profile params dict (unknown names are rejected, not ignored)."""
+    """Library keyword arguments -> the profile params dict (unknown names are rejected, not ignored). None resets a
+    setting whose default is empty (mtp_draft_max, moe_cache_mib, threads, batch, ubatch, reasoning_budget, sampling
+    values) to that default; for any other setting it means "not given"."""
     out: dict[str, Any] = {}
     sampling: dict[str, Any] = {}
     allowed = LOCAL_PARAM_NAMES if kind == "local" else CLOUD_PARAM_NAMES
+    resettable = LOCAL_RESETTABLE if kind == "local" else CLOUD_RESETTABLE
     for k, v in given.items():
-        if v is None:
+        if v is None and not (k in SAMPLING_NAMES and kind == "local") and k not in resettable:
             continue
         if kind == "local" and k in SAMPLING_NAMES:
             sampling[k] = v

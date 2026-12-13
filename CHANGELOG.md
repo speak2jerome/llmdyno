@@ -11,6 +11,38 @@ update packaging, documentation and metadata. The public Python API has its own 
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-13
+
+`launch_spec()`, `check()`, `estimate()` and the profile editor now give the same answer whether or not the profile's
+own model is running. Before, they sized the expert cache, MTP drafting and the loading mode against the memory free
+at the moment of the call, so an application asking again while LLMDyno's last answer was loaded got a worse layout,
+saw different arguments and replaced its fast server with a slow one. Reported from Tharavu Labs on an RTX 5080 16 GB
+with Qwen4-35B-A3B UD-IQ4_XS at 64k: the second call returned `--n-cpu-moe 41 --load-mode mmap` with no expert cache
+and no MTP, 47-52 tok/s; a third, with that server running, returned a 5.9 GB cache. Now, on the same card and
+llama.cpp b13171, calling `launch_spec(port=18180)`, starting llama-server with its arguments on 18180 and calling
+again returns identical arguments (expert cache 9,984 MiB, MTP 2, `--load-mode none`), and that layout generates at
+160-163 tok/s; Qwen3.8-27B keeps MTP on while loaded (115 tok/s).
+
+### Changed
+
+- Placement decisions count this profile's own llama-server as free: the one LLMDyno started (recorded in
+  `<data>/cache/llama_server.json`), and the one on the requested port serving the profile's model file (asked through
+  its `/props`). Its VRAM comes from Windows' per-process GPU counters (`nvidia-smi` reports N/A per process under the
+  Windows display driver), or `nvidia-smi` on Linux; its RAM is its private working set. Memory held by other programs,
+  another app's server included, still counts as taken, and the spill margin is unchanged.
+- Answers are remembered per model file (`<data>/cache/placements.json`) and kept while the free memory stays within
+  256 MiB less / 768 MiB more VRAM of the basis they were made on, so small drifts don't flip the expert cache's
+  rounding; a setting change or a real change in what other programs hold gives a new answer.
+- `launch_spec()["local"]["placement"]` and `check()["placement"]` carry `basis`: the free VRAM and RAM the answer was
+  sized against, the servers counted as free (`excluded`: pid, port, why, VRAM, RAM) and whether it was remembered.
+- The public API version is 1.2.
+
+### Fixed
+
+- `Profile.update(setting=None)` ignored `None`, so a setting with an empty default (`mtp_draft_max`,
+  `moe_cache_mib`, threads, batch sizes, `reasoning_budget`, sampling values) could not be reset from Python. `None` now
+  resets those; for other settings it still means "not given".
+
 ## [0.8.0] - 2026-12-13
 
 Local profiles now run as fast as the hardware allows. Measured on an RTX 5080 16 GB (960 GB/s), Ryzen 9 9900X3D,
@@ -469,7 +501,8 @@ First public release.
   title follow it.
 - Bundled sample results: 15 configurations × 5 tasks on an RTX 5080, judged by two models.
 
-[Unreleased]: https://github.com/speak2jerome/llmdyno/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/speak2jerome/llmdyno/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/speak2jerome/llmdyno/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/speak2jerome/llmdyno/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/speak2jerome/llmdyno/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/speak2jerome/llmdyno/compare/v0.6.3...v0.7.0

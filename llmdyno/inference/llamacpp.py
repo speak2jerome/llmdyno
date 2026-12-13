@@ -420,15 +420,126 @@ def parse_capabilities(help_text):
             "known": bool(t)}
 
 
-def resolve(meta, params, specs=None):
-    """The profile's settings made concrete for this machine now: expert placement, MTP, loading (see placement)."""
+def resolve(meta, params, specs=None, model_files=None, port=None):
+    """The profile's settings made concrete for this machine: expert placement, MTP, loading (see placement). They are
+    sized against the machine, not against what this profile's own llama-server holds (decision_basis), and the same
+    inputs give the same answer (placement.resolve_stable)."""
     from ..system import specs as sysspecs
-    s = specs or sysspecs.detect()
+    s, basis = decision_basis(specs or sysspecs.detect(), model_files, port)
     g = sysspecs.primary_gpu(s)
     free = (g.get("vram_free_mib") or g.get("vram_total_mib") or 0) if g else 0
     ram = (s.get("memory") or {}).get("available_bytes")
-    return placement.resolve(meta, params, free, capabilities(), ram / 2**20 if ram else None,
-                             unified=bool(g and g.get("unified")))
+    key = str(model_files[0]) if model_files else None
+    return placement.resolve_stable(meta, params, free, capabilities(), ram / 2**20 if ram else None,
+                                    unified=bool(g and g.get("unified")), key=key, basis=basis)
+
+
+# ------------------------------------------------------------------ memory our own servers hold
+def _norm(path):
+    try:
+        return os.path.normcase(os.path.realpath(str(path)))
+    except (OSError, ValueError):
+        return os.path.normcase(str(path))
+
+
+def _started_record():
+    """The llama-server this data folder's LLMDyno started last (pid, port, model), while it runs."""
+    try:
+        return json.loads((config.DATA / "cache" / "llama_server.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _private_ram_mib(proc):
+    """RAM a process would give back when it exits: its private working set (unique set size). Pages of a
+    memory-mapped model file are left out, because the OS already counts those as available (they are file cache),
+    and so is memory committed but not resident (Windows' "private bytes" counts that)."""
+    try:
+        return round(proc.memory_full_info().uss / 2**20)
+    except (psutil.AccessDenied, AttributeError, OSError):
+        mi = proc.memory_info()
+        return round(max(0, mi.rss - getattr(mi, "shared", 0)) / 2**20)
+
+
+def own_servers(model_files=None, port=None):
+    """llama-server processes whose memory a placement decision should treat as free, because loading the profile
+    would replace them: the one LLMDyno started itself, and the one listening on `port` that serves one of
+    `model_files` (asked through its /props). Each with the VRAM (per-process counters, else the server's own buffer
+    log) and RAM it holds. Servers of other programs or other model files are not listed: their memory stays taken."""
+    files = {_norm(f) for f in model_files or []}
+    rec = _started_record() or {}
+    found = []
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            if "llama-server" not in (proc.info.get("name") or "").lower():
+                continue
+            ports = sorted({c.laddr.port for c in proc.net_connections(kind="tcp")
+                            if c.status == psutil.CONN_LISTEN and c.laddr})
+            why = None
+            if rec.get("pid") == proc.pid or (server.proc is not None and server.proc.pid == proc.pid):
+                why = "started by LLMDyno"
+            elif port and int(port) in ports and files:
+                try:
+                    served = httpx.get(f"http://127.0.0.1:{int(port)}/props", timeout=3).json().get("model_path")
+                except (httpx.HTTPError, ValueError):
+                    served = None
+                if served and _norm(served) in files:
+                    why = "serves this profile's model"
+            if why:
+                found.append({"pid": proc.pid, "port": ports[0] if ports else None, "why": why,
+                              "ram_mib": _private_ram_mib(proc)})
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            continue
+    if found:
+        vram = sysspecs.process_vram_mib([h["pid"] for h in found])
+        for h in found:
+            h["vram_mib"] = vram.get(h["pid"])
+            if h["vram_mib"] is None and server.proc is not None and server.proc.pid == h["pid"]:
+                bufs = (server.load_report().get("buffers") or {})
+                h["vram_mib"] = round(sum(v for dev, b in bufs.items() if dev.upper().startswith(("CUDA", "ROCM",
+                                     "VULKAN", "METAL", "SYCL")) for v in b.values())) or None
+    return found
+
+
+def model_files_of(model):
+    """The local files of a model row (first shard first), or []."""
+    if not model or not model.get("files") or not model.get("local_dir"):
+        return []
+    return [Path(model["local_dir"]) / f for f in model["files"]]
+
+
+def placement_inputs(model, port=None, specs=None, force=False):
+    """(specs, basis, stable key) for memory.check() on a model: free memory counting this profile's own servers as
+    free, and the model file that keys the remembered answer."""
+    files = model_files_of(model)
+    s, basis = decision_basis(specs or sysspecs.detect(force=force), files, port or int(config.get("llama_port")))
+    return s, basis, (str(files[0]) if files else None)
+
+
+def decision_basis(specs, model_files=None, port=None):
+    """The specs a placement decision uses: VRAM and RAM free now, plus what this profile's own servers hold
+    (own_servers). Returns (specs, basis) with basis = {vram_free_mib, ram_free_mib, excluded: [...]}."""
+    s = sysspecs.with_live_vram(specs)
+    try:
+        held = own_servers(model_files, port)
+    except Exception:  # noqa: BLE001 - a process scan must never break a launch
+        held = []
+    g = sysspecs.primary_gpu(s)
+    add_v = sum(h.get("vram_mib") or 0 for h in held)
+    add_r = sum(h.get("ram_mib") or 0 for h in held)
+    if g and add_v:
+        total = g.get("vram_total_mib") or 0
+        s = {**s, "gpus": [{**x, "vram_free_mib": min(total, (x.get("vram_free_mib") or 0) + add_v)} if x is g else x
+                           for x in s["gpus"]]}
+        g = sysspecs.primary_gpu(s)
+    mem = dict(s.get("memory") or {})
+    if add_r and mem.get("available_bytes") is not None:
+        mem["available_bytes"] = min(mem.get("total_bytes") or 1e18, mem["available_bytes"] + add_r * 2**20)
+        s = {**s, "memory": mem}
+    basis = {"vram_free_mib": round(g.get("vram_free_mib") or 0) if g else None,
+             "ram_free_mib": round(mem["available_bytes"] / 2**20) if mem.get("available_bytes") else None,
+             "excluded": held}
+    return s, basis
 
 
 # ------------------------------------------------------------------ arguments
@@ -552,6 +663,13 @@ class Server:
         self.proc = subprocess.Popen(args, stdout=self._logf, stderr=subprocess.STDOUT,
                                      creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
         self.model_path, self.args, self.log_path, self.port = str(model_path), args, log_path, port
+        try:      # so placement decisions in any LLMDyno process count this server's memory as free (own_servers)
+            rec = config.DATA / "cache" / "llama_server.json"
+            rec.parent.mkdir(parents=True, exist_ok=True)
+            rec.write_text(json.dumps({"pid": self.proc.pid, "port": port, "model": str(model_path),
+                                       "started": time.time()}), encoding="utf-8")
+        except OSError:
+            pass
         t0 = time.time()
         while time.time() - t0 < timeout:
             if ctx:
@@ -604,6 +722,12 @@ class Server:
                 proc.kill()
         if logf:
             logf.close()
+        rec = _started_record()
+        if proc and rec and rec.get("pid") == proc.pid:
+            try:
+                (config.DATA / "cache" / "llama_server.json").unlink()
+            except OSError:
+                pass
 
     def props(self):
         return httpx.get(f"http://127.0.0.1:{self.port}/props", timeout=10).json()
