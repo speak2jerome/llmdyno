@@ -2,7 +2,9 @@
 
 [LLMDyno](https://github.com/speak2jerome/llmdyno) is an open-source benchmark for running local and cloud LLMs as
 coding agents. It runs real agent harnesses on multi-file coding tasks in offline Docker sandboxes. Hidden tests grade
-the result and blind LLM judges review the code, alongside speed, VRAM and cost.
+the result and blind LLM judges review the code, alongside speed, VRAM and cost. Local models run as fast as the GPU
+allows (MTP drafting, a GPU expert cache for mixtures of experts), and `launchSpec()` hands the same fast llama-server
+arguments to your own application.
 
 This package gives you two things:
 

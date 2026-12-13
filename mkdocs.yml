@@ -1,5 +1,5 @@
 site_name: LLMDyno
-site_description: Benchmark local and cloud LLMs as coding agents, from a web dashboard, Python, TypeScript or the command line.
+site_description: Benchmark local and cloud LLMs as coding agents, with local models as fast as your GPU allows, from a web dashboard, Python, TypeScript or the command line.
 site_author: Jerome Eliezer
 site_url: https://speak2jerome.github.io/llmdyno/
 repo_url: https://github.com/speak2jerome/llmdyno
@@ -136,8 +136,8 @@ extra:
   # Meta descriptions, keyed by the file's path inside docs/. The home page uses site_description.
   page_descriptions:
     LIBRARY.md: >-
-      Use LLMDyno from Python or the command line: describe models, run coding-agent benchmarks, read transcripts and
-      compare results. Install with pip install llmdyno.
+      Use LLMDyno from Python or the command line: models, MTP drafting and expert placement, coding-agent benchmarks,
+      transcripts and results. pip install llmdyno.
     INTEGRATIONS.md: >-
       Use LLMDyno with pandas, Jupyter, plotly, MLflow, Weights & Biases, Langfuse, OpenTelemetry, LiteLLM, Ollama, the
       Hugging Face Hub, Inspect AI, pytest and your own agent.
@@ -154,14 +154,14 @@ extra:
       Install LLMDyno, set up Docker, llama.cpp and the agent sandboxes, and run a first coding-agent benchmark from
       the dashboard, Python, the command line or TypeScript.
     DASHBOARD.md: >-
-      A guide to the LLMDyno web dashboard: models, profiles and memory fit, providers, harnesses, benchmarks, plans,
-      run transcripts, judging and results.
+      A guide to the LLMDyno web dashboard: models, profiles with memory fit and speed settings, providers, harnesses,
+      benchmarks, plans, transcripts, judging and results.
     CONFIGURATION.md: >-
-      Where LLMDyno keeps its data, every setting with its default, the environment variables it reads, its ports and
-      how API keys are stored.
+      Where LLMDyno keeps its data, every setting with its default, what is worked out per machine, environment
+      variables, ports and how API keys are stored.
     TROUBLESHOOTING.md: >-
-      Fixes for common LLMDyno problems: Docker, llama.cpp and VRAM spill, downloads, API budgets, failed runs, remote
-      access and the npx launcher.
+      Fixes for common LLMDyno problems: Docker, llama.cpp, VRAM spill, MTP and the expert cache, downloads, budgets,
+      failed runs, remote access and npx.
     BENCHMARKS.md: >-
       Write your own LLMDyno benchmark: a coding task with a prompt, starter files, hidden tests and a reference
       solution, graded in an offline Docker container.
@@ -169,8 +169,8 @@ extra:
       Add an agent harness to LLMDyno, from the UI without code or as a Python adapter, and the rules every harness
       follows inside the offline sandbox.
     ARCHITECTURE.md: >-
-      How LLMDyno is built: the run pipeline, VRAM projection, the data model, scoring, the Python SDK, the web API and
-      remote access.
+      How LLMDyno is built: the run pipeline, VRAM projection and placement, the data model, scoring, the Python SDK,
+      the web API and remote access.
     RELEASING.md: >-
       How LLMDyno releases are made: the version bump, CI, the tag, the GitHub release, PyPI and npm publishing, and
       the documentation site.

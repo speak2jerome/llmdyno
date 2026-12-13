@@ -4,7 +4,8 @@ title: "LLMDyno: benchmark local and cloud LLMs as coding agents"
 abstract: >-
   LLMDyno runs open-source coding-agent harnesses against multi-file tasks with hidden tests, on local models
   (llama.cpp, GGUF) or cloud APIs, with VRAM fit projection, sandboxed execution, spend caps, blind LLM judging and a
-  results dashboard comparing correctness, code quality, speed, memory and cost.
+  results dashboard comparing correctness, code quality, speed, memory and cost. Local models run as fast as the GPU
+  allows: multi-token-prediction drafting, a GPU expert cache for mixture-of-experts models, and a VRAM spill margin.
 type: software
 authors:
   - given-names: Jerome
@@ -16,8 +17,8 @@ authors:
 repository-code: "https://github.com/speak2jerome/llmdyno"
 url: "https://zynxtech.in/projects/llmdyno/"
 license: MIT
-version: 0.7.1
-date-released: "2026-12-07"
+version: 0.8.0
+date-released: "2026-12-13"
 keywords:
   - large language models
   - LLM benchmark
@@ -30,3 +31,5 @@ keywords:
   - TypeScript
   - SWE-bench
   - AI agents
+  - speculative decoding
+  - mixture of experts

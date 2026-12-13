@@ -124,17 +124,24 @@ profile; the same model or provider must exist here.
 - **Local settings**, with the defaults a new profile gets:
     - **Context & KV cache**: context window (64k, at most the model's trained context), K and V cache types (q8_0),
       flash attention (On), and the full-size sliding-window cache for models that have one.
-    - **GPU offload**: layers on the GPU (all), MoE expert layers on the CPU, llama.cpp's own auto-fit (off), and a
-      safety margin (1024 MiB).
-    - **Performance**: CPU threads, parallel slots (1), batch and micro-batch sizes, mlock, mmap.
+    - **GPU offload**: layers on the GPU (all); for a mixture of experts, **Where the experts go** (Auto, All on GPU,
+      Expert cache with its size, By layer with the number of layers); llama.cpp's own auto-fit (off); and the safety
+      margin kept free (1024 MiB), which is what keeps Windows from spilling.
+    - **MTP drafting** (models with a multi-token-prediction head): Auto, On or Off, and the tokens drafted per step
+      (empty for the default).
+    - **Performance**: CPU threads, parallel slots (1), batch and micro-batch sizes, **Loading** (Auto, Memory-map,
+      Into RAM) and mlock.
     - **Sampling**: temperature, top-p, top-k, min-p, repeat and presence penalty, empty meaning the model's default;
       **Use model's recommended** fills them in.
     - **Reasoning & output**: thinking mode (Auto, On, Off), reasoning budget, and the output limit per turn (16384).
     - **Advanced**: extra llama-server arguments and chat-template options.
-- **Memory fit** (local): a live projection of GPU memory (weights, KV cache, compute buffers, CUDA overhead, other
-  apps), **Exact check** (llama.cpp's own dry run, about 2 seconds), a chart of memory by context size, and warnings,
+- **Memory fit** (local): a live projection of GPU memory (weights, KV cache, compute buffers, CUDA overhead, the
+  expert cache, other apps); **Runs as**, what the automatic settings choose on this GPU right now (where the
+  experts go, MTP drafting, loading) with the projected generation speed and, with experts in RAM, what that costs in
+  prompt speed; **Exact check** (llama.cpp's own dry run, about 2 seconds), a chart of memory by context size, and warnings,
   most with a one-click fix: spill or out of memory ("Use q8_0 KV cache", "Reduce context", "Offload experts to the
-  CPU"), tight headroom, context above the training length or below what the benchmarks need, a quantized V cache
+  CPU"), tight headroom (less than the safety margin), the expert cache's prompt cost ("Faster prompts: move experts
+  by layer") or the reverse ("Faster generation: GPU expert cache"), MTP drafting ("Turn MTP off" to compare), context above the training length or below what the benchmarks need, a quantized V cache
   without flash attention, very low-bit quants, a chat template without tool support, too small an output limit for a
   thinking model, and more.
 - **Cloud settings**: context window, output limit, reasoning effort (None to Max), temperature and API style. For
@@ -143,8 +150,9 @@ profile; the same model or provider must exist here.
   **Pricing** per million tokens for input, cached input and output, with **Look up price** (OpenRouter's catalog).
   **Cost estimate** shows what each built-in benchmark would cost.
 - **Save & test** saves and runs the **quick test**: for a local model it loads the model and measures load time, real
-  VRAM, any spill, decode and prefill speed and whether tool calls work (about 20 seconds); for a cloud model it sends
-  two short requests (a fraction of a cent).
+  VRAM after loading and at peak, generation speed with an empty context and after a 15k-token prompt, prompt speed,
+  the share of MTP drafts accepted, any spill, and whether tool calls work (30 to 60 seconds); for a cloud model it
+  sends two short requests (a fraction of a cent).
 
 ## Harnesses
 

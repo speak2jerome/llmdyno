@@ -128,7 +128,7 @@ server returned), and these methods:
 | `refresh()` | Read it again from the server. |
 | `update(patch)` | Change the name, notes, tags, pricing or settings. `{ params: {...} }` replaces the settings. |
 | `check(exact = false)` | Memory fit of a local profile: the verdict (`fits`, `tight`, `spill`, `oom`, …), projected VRAM and warnings. `exact: true` also runs llama.cpp's own fit check (about 2 seconds). |
-| `test()` | The quick test: loads the model, measures speed and VRAM and checks tool calling (about 20 seconds locally; two short requests for a cloud model). |
+| `test()` | The quick test: loads the model, measures generation and prompt speed (with a 15k-token prompt), VRAM, MTP draft acceptance and spill, and checks tool calling (30 to 60 seconds locally; two short requests for a cloud model). |
 | `duplicate(name?)` | A copy, optionally renamed. |
 | `launchSpec(harness = "pi", { proxy?, sessionId?, port? })` | How to run the profile with a harness outside LLMDyno's runner: the llama-server command line, the run proxy's script and environment, and the harness's files, environment and commands (`spec_version` 1). Never includes the API key. See [Building on LLMDyno](BUILDING_ON.md#run-a-profile-your-own-way). |
 | `export()` | The profile as a portable JSON `Download`, without API keys. |

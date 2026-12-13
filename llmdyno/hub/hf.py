@@ -112,7 +112,9 @@ def remote_meta(repo, variant):
     """Parse the header(s) of a remote variant; cached on disk because headers never change for a file."""
     cp = _cache_path(repo, variant["id"])
     if cp.exists():
-        return json.loads(cp.read_text(encoding="utf-8"))
+        cached = json.loads(cp.read_text(encoding="utf-8"))
+        if cached.get("meta_version", 1) >= gguf.META_VERSION:
+            return cached
     meta = gguf.read_model([file_url(repo, f["path"]) for f in variant["files"]], headers=_headers())
     cp.parent.mkdir(parents=True, exist_ok=True)
     cp.write_text(json.dumps(meta), encoding="utf-8")
@@ -219,6 +221,28 @@ def _set_model(model_id, publish_only=False, extra=None, **fields):
     if extra:
         data.update(extra)
     events.publish("models", "update", data)
+
+
+def refresh_meta(model_id):
+    """Summarize a downloaded model's GGUF headers again when its stored summary predates gguf.META_VERSION (an older
+    LLMDyno wrote it). Reads only the headers of the local files. Returns the current meta, or None."""
+    with db.Session() as s:
+        m = s.get(db.Model, model_id)
+        if m is None or not m.files or m.status != "ready":
+            return None
+        meta = m.meta or {}
+        if meta.get("meta_version", 1) >= gguf.META_VERSION:
+            return meta
+        paths = [Path(m.local_dir) / f for f in m.files]
+        if not all(p.exists() for p in paths):
+            return meta
+        try:
+            fresh = gguf.read_model([str(p) for p in paths])
+        except Exception:  # noqa: BLE001 - keep the old summary if a header cannot be read now
+            return meta
+        m.meta = fresh
+        s.commit()
+        return fresh
 
 
 def model_dict(m):

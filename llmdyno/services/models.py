@@ -49,7 +49,7 @@ def hub_estimate(body: dict):
         raise errors.http(409, f"{v['files'][0]['path']} is a draft head for speculative decoding "
                                f"({meta.get('arch')}), not a model to run on its own")
     params = profiles.merge(profiles.default_local(meta), body.get("params") or {})
-    chk = memory.check(meta, params, sysspecs.detect(), os_name=OS_NAME)
+    chk = memory.check(meta, params, sysspecs.with_live_vram(sysspecs.detect()), os_name=OS_NAME)
     support = llamacpp.arch_support(meta)
     if support["supported"] is False:
         chk.setdefault("warnings", []).insert(0, memory.warning("danger", "llama_cpp_arch", support["note"]))

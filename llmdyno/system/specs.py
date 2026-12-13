@@ -373,6 +373,22 @@ def detect(force=False):
     return data
 
 
+def with_live_vram(specs):
+    """The specs with each NVIDIA GPU's used and free VRAM read now (one nvidia-smi query), for checks that decide a
+    placement: a scan cached a few seconds ago may still count a model that has since been unloaded."""
+    live = {g["index"]: g for g in gpu_usage() if g.get("vram_used_mib") is not None}
+    if not live or IS_MAC:
+        return specs
+    gpus = []
+    for g in specs["gpus"]:
+        u = live.get(g.get("index")) if g.get("vendor") == "NVIDIA" else None
+        if u and g.get("vram_total_mib"):
+            g = {**g, "vram_used_mib": u["vram_used_mib"],
+                 "vram_free_mib": max(0.0, g["vram_total_mib"] - u["vram_used_mib"])}
+        gpus.append(g)
+    return {**specs, "gpus": gpus}
+
+
 def primary_gpu(specs):
     """The GPU llama.cpp would run on: the biggest discrete (or Apple unified-memory) GPU. Integrated graphics only
     count when nothing else exists and llama.cpp has a backend worth using for them (Snapdragon's Adreno)."""

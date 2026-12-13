@@ -9,6 +9,9 @@ LOCAL_DEFAULTS = {
                  "presence_penalty": None},
     "thinking": "auto", "template_kwargs": {}, "reasoning_budget": None, "max_output_tokens": 16384,
     "extra_args": [],
+    # resolved per machine at launch (inference/placement.py): the model's MTP draft head, where a mixture of
+    # experts' experts live, and how the file is loaded
+    "mtp": "auto", "mtp_draft_max": None, "moe_placement": "auto", "moe_cache_mib": None, "load_mode": "auto",
 }
 CLOUD_DEFAULTS = {
     "ctx": 200000, "max_output_tokens": 16384, "reasoning_effort": "medium", "temperature": None, "top_p": None,
@@ -20,6 +23,9 @@ ENUMS = {
     "cache_v": ["f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl", "f32"],
     "thinking": ["auto", "on", "off"],
     "reasoning_effort": [None, "minimal", "low", "medium", "high", "max"],
+    "mtp": ["auto", "on", "off"],
+    "moe_placement": ["auto", "gpu", "layers", "cache"],
+    "load_mode": ["auto", "mmap", "none"],
 }
 
 
@@ -43,7 +49,12 @@ def validate_local(p):
     for k in ("flash_attn", "cache_k", "cache_v", "thinking"):
         if p.get(k) not in ENUMS[k]:
             errs.append(f"{k} must be one of {', '.join(ENUMS[k])}")
-    for k in ("n_cpu_moe", "threads", "batch", "ubatch", "parallel", "max_output_tokens"):
+    for k in ("mtp", "moe_placement", "load_mode"):
+        if p.get(k, "auto") not in ENUMS[k]:
+            errs.append(f"{k} must be one of {', '.join(ENUMS[k])}")
+    if p.get("mtp_draft_max") is not None and (not isinstance(p["mtp_draft_max"], int) or not 1 <= p["mtp_draft_max"] <= 16):
+        errs.append("mtp_draft_max must be an integer from 1 to 16, or empty for the default")
+    for k in ("n_cpu_moe", "threads", "batch", "ubatch", "parallel", "max_output_tokens", "moe_cache_mib"):
         v = p.get(k)
         if v is not None and (not isinstance(v, int) or v < 0):
             errs.append(f"{k} must be a non-negative integer")

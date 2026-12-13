@@ -119,6 +119,8 @@ def duplicate_profile(pid: str):
 
 def check_profile(body: dict):
     """Live memory check for the profile editor. exact=true also runs llama-fit-params (local files only)."""
+    from ..hub import hf
+    hf.refresh_meta(body["model_id"])
     m = _get(db.Model, body["model_id"])
     params = profiles.merge(profiles.default_local(m["meta"]), body.get("params"))
     errs = profiles.validate_local(params)
@@ -127,12 +129,13 @@ def check_profile(body: dict):
     fit = None
     if body.get("exact") and m["status"] == "ready" and llamacpp.installed()["installed"]:
         try:
-            fit = llamacpp.fit_params(Path(m["local_dir"]) / m["files"][0], profiles.launch_params(params),
+            fit = llamacpp.fit_params(Path(m["local_dir"]) / m["files"][0],
+                                      profiles.launch_params(llamacpp.resolve(m["meta"], params)),
                                       int(config.get("default_vram_margin_mib")))
         except Exception as e:  # noqa: BLE001 - fall back to the estimate
             fit = {"error": str(e)}
     bench_list = [benches.get(b) for b in body.get("benchmark_ids", []) if b]
-    chk = memory.check(m["meta"], params, sysspecs.detect(force=bool(body.get("exact"))),
+    chk = memory.check(m["meta"], params, sysspecs.with_live_vram(sysspecs.detect(force=bool(body.get("exact")))),
                        fit=fit if fit and fit.get("devices") else None, os_name=OS_NAME, benchmarks=bench_list)
     support = llamacpp.arch_support(m["meta"])
     if support["supported"] is False:
@@ -212,14 +215,21 @@ def launch_spec(pid: str, harness: str = "pi", proxy: str = "llmdyno-proxy", ses
         path = Path(model["local_dir"]) / model["files"][0]
         lport = int(port or config.get("llama_port"))
         host = sandbox.llama_bind_host()
+        # the automatic settings (expert placement, MTP drafting, loading) are resolved for this machine now, the way
+        # a benchmark run would resolve them, so an application gets the same speed from the same arguments
+        resolved = llamacpp.resolve(model.get("meta") or {}, p) if model.get("meta") else p
         try:
-            args, problem = llamacpp.server_args(path, profiles.launch_params(p), lport, host), None
+            args, problem = llamacpp.server_args(path, profiles.launch_params(resolved), lport, host), None
         except (RuntimeError, ValueError, errors.LLMDynoError) as e:    # no llama.cpp: the rest still holds
             args, problem = None, str(e)
+        pl = resolved.get("placement") or {}
         out["local"] = {"model_path": str(path), "model_exists": path.exists(), "model": model["name"],
                         "quant": model.get("quant"),
                         "server": {"args": args, "error": problem, "host": host, "port": lport,
                                    "llama_dir": llamacpp.installed().get("dir")},
+                        "placement": {k: pl.get(k) for k in ("moe_placement", "n_cpu_moe", "n_layer", "moe_cache_mib", "mtp",
+                                                             "mtp_draft_max", "load_mode", "cpu_tensors", "margin_mib",
+                                                             "notes")} if pl else None,
                         "llama_cpp": llamacpp.arch_support(model.get("meta"))}
         upstream = f"http://host.docker.internal:{lport}"
         ledgers = []

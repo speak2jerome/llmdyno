@@ -11,6 +11,73 @@ update packaging, documentation and metadata. The public Python API has its own 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-13
+
+Local profiles now run as fast as the hardware allows. Measured on an RTX 5080 16 GB (960 GB/s), Ryzen 9 9900X3D,
+64 GB DDR5, Windows 11, llama.cpp b13171, 64k context, q8_0 KV cache, 600-token answers at temperature 1.0 (tok/s
+from an empty context / after 15k tokens of context):
+
+| Model | Before (0.7) | Now, automatically | Prompt tok/s | Drafts accepted | Peak VRAM |
+|---|---|---|---|---|---|
+| Qwen3.8-27B UD-IQ3_XXS (dense) | 66 / 61 | 129 / 113: MTP, 4 tokens | 2,060 | 61% / 57% | 14.5 GB |
+| Qwen4-35B-A3B UD-IQ3_XXS (MoE) | 87 / 87 (`--n-cpu-moe 14`) | 181 / 166: expert cache 10 GB, MTP 2 | 1,590 → 825 | 77% / 70% | 15.1 GB |
+| Qwen4-35B-A3B UD-IQ4_XS (MoE) | 77 / 79 (`--n-cpu-moe 20`) | 172 / 161: expert cache 10 GB, MTP 2 | 1,010 → 650 | 75% / 76% | 15.1 GB |
+
+LLMDyno's own quick test (`Profile.test()`, thinking left on as agents use it, so fewer drafts are accepted than in the
+table) on new 64k profiles with every setting on auto: Qwen3.8-27B UD-IQ3_XXS 107-119 tok/s (MTP 4, 46-54% accepted,
+peak 14.4 GB of 16.3); Qwen4-35B-A3B UD-IQ3_XXS 163-167 tok/s with prompts at 720-770 tok/s (expert cache 9.5-10 GB,
+MTP 2, 70-78% accepted, peak 14.7-15.2 GB); UD-IQ4_XS 155-161 tok/s, prompts 600-620 tok/s, peak 14.9-15.3 GB. No run
+spilled; a placement forced to spill (4 layers' experts in RAM) is flagged before it runs.
+
+### Added
+
+- **MTP drafting.** Models with a built-in multi-token-prediction head (`nextn_predict_layers`, such as every Unsloth
+  quant of Qwen3.8-27B and Qwen4-35B-A3B) draft tokens with it (`--spec-type draft-mtp`). llama.cpp verifies every
+  drafted token, so answers are unchanged. New local settings `mtp` (`auto`, `on`, `off`) and `mtp_draft_max` (4 for
+  a dense model on the GPU, 2 with experts in RAM; on Qwen3.8-27B 2 / 3 / 4 tokens gave 113 / 125 / 129 tok/s).
+  `auto` turns it on when the installed llama.cpp supports it and the draft (+0.8 GB on the 27B at 64k) fits with the
+  safety margin; with the card full it made a mixture of experts slower. If llama-server refuses MTP, it starts again
+  without it.
+- **The GPU expert cache.** `moe_placement` (`auto`, `gpu`, `cache`, `layers`) and `moe_cache_mib`: a mixture of
+  experts that doesn't fit keeps every expert in RAM with a GPU cache of the busiest (`--n-cpu-moe <all>
+  --moe-cache-mib M`, M being what the rest and the margin leave), faster for generation than moving whole layers
+  (Qwen4-35B-A3B UD-IQ3_XXS without MTP: 123 tok/s against 107 at the best layer count) but about three times slower
+  for prompts. The fit, the profile editor ("Runs as") and the quick test state both speeds.
+- `load_mode` (`auto`, `mmap`, `none`): tensors kept in RAM load without a memory map when the RAM holds them
+  (`--load-mode none`; on Qwen4-35B-A3B with 8 layers' experts in RAM, prompts went from 2,201 to 2,786 tok/s in
+  the measurements that prompted this release), and per-layer token tables (Qwen4's
+  n-gram table, Gemma's per-layer embeddings) are pinned to the CPU with `-ot per_layer_token_embd=CPU`. Loading the
+  n-gram table into RAM counts in the fit (10.7 GB for Qwen4-35B-A3B).
+- The quick test (`Profile.test()`) sends a 15k-token prompt besides the short one, and reports prompt speed,
+  generation speed after the long prompt, the share of MTP drafts accepted, peak VRAM and the placement. Benchmark
+  runs record draft acceptance next to decode speed, and what the automatic settings resolved to (`snapshot.launch`).
+- `launch_spec()` returns the same speed flags in `local.server.args` and the resolution in `local.placement`, so
+  applications built on LLMDyno get the speed without changes.
+- `llama_cpp_status()` names newer llama.cpp builds that change speculative decoding or MoE offload
+  (`speed_changes`), and the Setup page lists them.
+
+### Changed
+
+- Every placement keeps `fit_margin_mib` (1 GB) of VRAM free, checked at the profile's full context: on Windows the
+  driver spills instead of failing, and a placement that fits after loading can spill once a long prompt grows the
+  buffers. Less than the margin is "tight".
+- Spill detection no longer trusts Windows' shared-memory counter alone: experts loaded into RAM grow it by 14-17 GB
+  with nothing spilled. It now needs dedicated VRAM nearly full together with growth, and the quick test also looks
+  for decoding that collapses after a long prompt.
+- The speed projection counts the bytes read per token on the GPU and from RAM, the expert cache's hit rate, a cost
+  per layer whose experts the CPU computes, and the MTP speed-up; fitted on llama.cpp b13171 (within about 5% on the
+  configurations above). The quick fit for Qwen3.8-27B said 52.8 tok/s; it now says 126.
+- `llama_cpp_status()` calls a build outdated from 100 builds behind (was 200).
+- The public API version is 1.1: new profile settings, no removals.
+- Model summaries carry a version; ones written by older releases are refreshed from the local GGUF headers the
+  next time a profile uses them.
+
+### Fixed
+
+- Current llama.cpp builds (b13171 among them) no longer have `--no-mmap` and `--mlock`; profiles with `no_mmap` or
+  `mlock` failed to start on them. Both map onto `--load-mode` now (older builds still get the old flags).
+- The spill fix offered "Offload experts of N layers" even when every expert was already in RAM.
+
 ## [0.7.1] - 2026-12-07
 
 ### Added
@@ -402,7 +469,8 @@ First public release.
   title follow it.
 - Bundled sample results: 15 configurations × 5 tasks on an RTX 5080, judged by two models.
 
-[Unreleased]: https://github.com/speak2jerome/llmdyno/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/speak2jerome/llmdyno/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/speak2jerome/llmdyno/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/speak2jerome/llmdyno/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/speak2jerome/llmdyno/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/speak2jerome/llmdyno/compare/v0.6.2...v0.6.3

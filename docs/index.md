@@ -6,7 +6,9 @@ LLMDyno benchmarks local (llama.cpp) and cloud LLMs as **coding agents**. Real a
 CLI, Qwen Code, Crush, Aider, mini-SWE-agent, or your own) work on real tasks in offline Docker sandboxes, behind a proxy
 that records every request and enforces budgets. The results come from four sources: hidden tests, static analysis,
 behaviour probes and blind LLM judges. Before a local model downloads, LLMDyno tells you whether it will fit in your
-GPU's memory.
+GPU's memory, and once it runs it runs as fast as the GPU allows: drafting with the model's own MTP head, and keeping a
+mixture of experts that doesn't fit in RAM with a GPU cache of the busiest experts (Qwen3.8-27B on an RTX 5080: 66 →
+129 tok/s; Qwen4-35B-A3B: 87 → 181).
 
 It is a web dashboard, a Python library and a command line, all working on the same data. From JavaScript or
 TypeScript, `npx llmdyno` starts it and the `llmdyno` npm package drives it.

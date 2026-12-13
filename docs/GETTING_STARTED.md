@@ -112,7 +112,8 @@ site and a bug-fixing task, about five minutes per local model.
       **Create profile**.
     - Local: **Models → Discover**, search for a model, open it, **Check fit** on a quant to see whether it fits your
       GPU, then **Download**. When it is in the **Library**, **Create profile**, set the context size, and
-      **Save & test** to load it and measure speed, VRAM and tool calling (about 20 seconds).
+      **Save & test** to load it and measure speed (including after a long prompt), VRAM and tool calling (30 to 60
+      seconds).
 2. **Plan the run.** **Runs → New plan**: tick the profiles, keep the Pi harness, pick the **Smoke test** or
    **Quick three** suite, and on **Review & start** read the preflight: estimated time and cost, and anything that
    blocks the plan (an image not built, a missing key) with a button to fix it. Then **Start**.

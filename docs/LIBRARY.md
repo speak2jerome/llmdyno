@@ -111,15 +111,49 @@ qwen = llmdyno.local_model("unsloth/Qwen3.8-27B-GGUF", quant="UD-Q3_K_XL", ctx=4
 gemma = llmdyno.local_model(path="D:/models/gemma-4-12b-Q8_0.gguf", ctx=65536)
 
 print(qwen.check())      # memory fit: verdict (fits, tight, spill, oom, cpu), projected VRAM, warnings, fixes
-qwen.test()              # 20-second load + speed + tool-calling test
+qwen.test()              # load + speed (short and 15k-token prompts) + MTP drafts + tool calling, 30-60 s
 qwen.update(ctx=32768)   # change a setting
 ```
 
-Settings: `ctx`, `cache_k` / `cache_v` (or `kv_cache` for both), `gpu_layers`, `n_cpu_moe`, `flash_attn`, `thinking`,
-`max_output_tokens`, `reasoning_budget`, sampling (`temperature`, `top_p`, `top_k`, `min_p`, …) and the rest of
+Settings: `ctx`, `cache_k` / `cache_v` (or `kv_cache` for both), `gpu_layers`, `moe_placement`, `n_cpu_moe`,
+`moe_cache_mib`, `mtp`, `mtp_draft_max`, `load_mode`, `flash_attn`, `thinking`, `max_output_tokens`,
+`reasoning_budget`, sampling (`temperature`, `top_p`, `top_k`, `min_p`, …) and the rest of
 the profile editor's fields. Unknown names raise `TypeError` rather than being ignored. `local_model()` prints a
 `warning:` line when the profile is projected not to fit in VRAM (`quiet=True` hides it). A new profile is named
 after the model file and the context, such as `Qwen3.8-27B-UD-Q3_K_XL · 48k`; pass `name=` to choose.
+
+#### Speed: MTP drafting, the expert cache and loading
+
+Three settings decide most of a local model's speed. Each is `"auto"` by default and is worked out for your GPU every
+time the model loads, so existing profiles get the fastest placement without changes:
+
+| Setting | Values | Auto means |
+|---|---|---|
+| `mtp` | `"auto"`, `"on"`, `"off"` | Draft tokens with the model's own multi-token-prediction head when it has one, the installed llama.cpp supports it, and it fits with the safety margin. llama.cpp checks every drafted token, so the output is the same. |
+| `mtp_draft_max` | 1-16, or `None` | 4 for a dense model on the GPU, 2 for a mixture of experts with its experts in RAM, 3 for one wholly on the GPU. |
+| `moe_placement` | `"auto"`, `"gpu"`, `"cache"`, `"layers"` | Everything on the GPU when it fits; otherwise every expert in RAM with a GPU cache of the busiest (`"cache"`, sized by `moe_cache_mib` or from what is left); `"layers"` moves the experts of the first `n_cpu_moe` layers (0 = the fewest that fit). |
+| `load_mode` | `"auto"`, `"mmap"`, `"none"` | With tensors in RAM, load them fully (`--load-mode none`, faster) when the RAM holds them, else keep the memory map. |
+| `fit_margin_mib` | MiB | VRAM kept free (1024). On Windows less than about 1 GB free can spill into shared memory once a long prompt grows the buffers. |
+
+Measured on an RTX 5080 16 GB with llama.cpp b13171, 64k context, q8_0 KV cache (generation tok/s from an empty
+context / after 15k tokens):
+
+| Model | Before 0.8 | Auto in 0.8 | Prompt tok/s |
+|---|---|---|---|
+| Qwen3.8-27B UD-IQ3_XXS (dense) | 66 / 61 | 129 / 113 (MTP 4) | 2,060 both |
+| Qwen4-35B-A3B UD-IQ3_XXS (MoE) | 87 / 87 (`n_cpu_moe=14`) | 181 / 166 (expert cache, MTP 2) | 1,590 → 825 |
+| Qwen4-35B-A3B UD-IQ4_XS (MoE) | 77 / 79 (`n_cpu_moe=20`) | 172 / 161 (expert cache, MTP 2) | 1,010 → 650 |
+
+The expert cache makes prompts slower (the right column): for prompt-heavy work choose `moe_placement="layers"`.
+`check()` reports what auto resolves to (`check()["placement"]`), the projected speed and the prompt cost, and
+`test()` measures generation, prompt speed and the share of MTP drafts accepted:
+
+```python
+qwen4 = llmdyno.local_model("unsloth/Qwen4-35B-A3B-GGUF", quant="UD-IQ3_XXS", ctx=65536)
+qwen4.check()["placement"]   # {'moe_placement': 'cache', 'moe_cache_mib': 10240, 'mtp': True, 'mtp_draft_max': 2, ...}
+qwen4.update(moe_placement="layers")      # faster prompts, slower generation
+qwen4.update(mtp="off")                   # to compare with and without drafting
+```
 
 ### Existing profiles
 
@@ -484,7 +518,7 @@ with, so an error means the same thing from Python and over REST.
 | `Profile.launch_spec(harness)` | how to run the profile yourself (dict, `spec_version` 1) |
 | `paths()`, `machine()` | dicts |
 | `session_keys({provider: key})` | a context manager; keys last for the process |
-| `API_VERSION` | the public API's version, `"1.0"` |
+| `API_VERSION` | the public API's version, `"1.1"` |
 | `vendors()`, `lookup_price(vendor, model)` | lists and dicts |
 | `harness(id)`, `list_harnesses()`, `add_harness(manifest)` | `Harness` |
 | `list_benchmarks()`, `list_suites()`, `import_catalog()` | lists and dicts |
@@ -528,7 +562,7 @@ Everything in `llmdyno.__all__` (and the methods and properties of the objects i
 and names that start with an underscore, and everything under `llmdyno.services`, `llmdyno.api`, `llmdyno.secrets`
 and the engine packages, are internal.
 
-The public API has its own version, `llmdyno.API_VERSION` (`"1.0"` since LLMDyno 0.7), separate from the package's:
+The public API has its own version, `llmdyno.API_VERSION` (`"1.0"` in LLMDyno 0.7, `"1.1"` since 0.8), separate from the package's:
 
 - its **minor** part goes up when something is added;
 - its **major** part goes up only when something is removed or changes in a way that can break a caller, and only

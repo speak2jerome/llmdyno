@@ -276,6 +276,7 @@ export function VerdictBadge({ verdict, title }: { verdict?: string; title?: str
 const SEG = [
   { key: "weights", label: "Weights", color: "var(--c1)" }, { key: "kv", label: "KV cache", color: "var(--c2)" },
   { key: "compute", label: "Compute", color: "var(--c3)" }, { key: "overhead", label: "CUDA overhead", color: "var(--c10)" },
+  { key: "expert_cache", label: "Expert cache", color: "var(--c5)" },
 ];
 
 export function MemoryBar({ check }: { check: any }) {
@@ -304,7 +305,7 @@ export function MemoryBar({ check }: { check: any }) {
       )}
       <div className="tiny muted">
         Source: {mem.source === "llama-fit-params" ? "exact dry-run allocation (llama-fit-params)" : "estimate from the GGUF header (typically within ±70 MiB of llama.cpp)"}
-        {check.decode_tps_estimate ? ` · ~${check.decode_tps_estimate} tok/s decode (bandwidth estimate)` : ""}
+        {check.decode_tps_estimate ? ` · ~${check.decode_tps_estimate} tok/s decode (bandwidth estimate${check.placement?.mtp ? ", with MTP drafting" : ""})` : ""}
       </div>
     </div>
   );

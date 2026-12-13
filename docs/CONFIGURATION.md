@@ -34,7 +34,7 @@ What is inside:
 | `imports/` | Downloaded sources of imported benchmarks (the Aider polyglot exercises). |
 | `tools/swebench/` | The official SWE-bench harness, in its own virtual environment. |
 | `ledgers/` | Spend so far per provider and per plan, which the proxy checks budgets against. |
-| `cache/`, `references/` | Cached GGUF headers from Hugging Face, the OpenRouter model list and Artificial Analysis data. Safe to delete. |
+| `cache/`, `references/` | Cached GGUF headers from Hugging Face, the OpenRouter model list, Artificial Analysis data, and `llama_cpp_latest.json` (llama.cpp's newest releases, asked of GitHub at most every six hours). Safe to delete. |
 | `validation/` | Scratch folders from the benchmark validator. Safe to delete. |
 | `logs/remote-requests.jsonl` | Changes made from other machines in [remote mode](REMOTE.md): time, address, method, path and status. |
 
@@ -61,7 +61,7 @@ s.update(cloud_concurrency=4, electricity_usd_per_kwh=0.30)
 | `models_dir` | `<data>/models` | Where downloaded models go. |
 | `runs_dir` | `<data>/runs` | Where run folders go. |
 | `electricity_usd_per_kwh` | `0.15` | Electricity price used to turn a local run's measured GPU energy into a cost. |
-| `default_vram_margin_mib` | `1024` | VRAM left free when `llama-fit-params` checks whether a profile fits, for the desktop, browser and other apps. |
+| `default_vram_margin_mib` | `1024` | VRAM left free when `llama-fit-params` checks whether a profile fits, for the desktop, browser and other apps. Each profile has its own margin too (`fit_margin_mib`, see below). |
 | `cloud_concurrency` | `3` | Cloud runs in parallel within a plan. A plan can set its own (`bench(cloud_concurrency=...)`). Local runs always take the GPU one model at a time. |
 | `weights` | correctness 50, instruction following 15, quality 25, efficiency 10 | How the final score is weighted. The Results page can try other weights without saving them. |
 | `quality_weights` | static analysis 35, behaviour probes 30, judge review 35 | How the quality score is made up. |
@@ -80,6 +80,23 @@ These can be read but not changed through the API (edit `settings.json` while LL
 | `swebench.harness_version` | `5.0.2` | Version of the official SWE-bench harness that Setup installs. |
 | `aa_reference.overrides` | empty | Artificial Analysis models matched to profiles by hand (`llmdyno.set_aa_match()`). |
 | `hf_token_set` | `false` | Whether a Hugging Face token is saved. Use `llmdyno.set_hf_token()` to change it. |
+
+### What depends on the machine
+
+A local profile's speed settings are stored as choices and worked out for the GPU every time the model loads, from
+the free VRAM, the RAM and what the installed llama.cpp offers (read once per build from `llama-server --help`):
+
+| Profile setting | Default | Resolved to |
+|---|---|---|
+| `mtp`, `mtp_draft_max` | `auto` | MTP drafting with the model's own head when it has one, the build supports `draft-mtp` and it fits; 4 drafted tokens for a dense model on the GPU, 2 with experts in RAM. |
+| `moe_placement`, `moe_cache_mib`, `n_cpu_moe` | `auto` | For a mixture of experts: all on the GPU, a GPU expert cache with every expert in RAM, or the fewest layers' experts in RAM. |
+| `load_mode` | `auto` | `--load-mode none` when tensors live in RAM and the RAM holds them, else the memory map. |
+| `fit_margin_mib` | `1024` | VRAM every placement leaves free. Raise it if runs still spill on Windows; lower it on Linux, where running out fails loudly instead of slowing down. |
+
+The same profile can therefore run differently on another machine, or with a browser holding VRAM. Each run records
+what it ran with (`snapshot.launch`: placement, cache size, MTP, loading) and the llama.cpp build, and the profile
+editor's **Runs as** line and `Profile.check()["placement"]` show it before you start. Details and measurements are in
+[the Library guide](LIBRARY.md#speed-mtp-drafting-the-expert-cache-and-loading).
 
 ## Environment variables
 

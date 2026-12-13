@@ -41,6 +41,12 @@ def load_profile(pid):
         p = s.get(db.Profile, pid)
         if not p:
             raise KeyError(f"profile {pid} not found")
+        model_id = p.model_id
+    if model_id:
+        from ..hub import hf
+        hf.refresh_meta(model_id)          # summaries written by an older LLMDyno lack facts the placement needs
+    with db.Session() as s:
+        p = s.get(db.Profile, pid)
         m = s.get(db.Model, p.model_id) if p.model_id else None
         prov = s.get(db.Provider, p.provider_id) if p.provider_id else None
         return db.row(p), (db.row(m) if m else None), (db.row(prov) if prov else None)
@@ -424,6 +430,10 @@ def execute_run(run_id, plan, prof, model, prov, gpu_sampler=None, cancel_event=
     if prof["kind"] == "local":
         inst = llamacpp.installed()             # results move with llama.cpp builds, so say which one ran
         snapshot["llama_cpp"] = {"version": inst["version"], "build": inst["build"], "backend": inst["backend"]}
+        launch = prof.get("launch") or {}
+        if launch:                               # what the automatic settings resolved to for this run
+            snapshot["launch"] = {k: launch.get(k) for k in ("moe_placement", "n_cpu_moe", "moe_cache_mib", "mtp",
+                                                               "mtp_draft_max", "load_mode", "cpu_tensors")}
     _set_run(run_id, status="running", started_at=time.time(), dir=str(run_dir), snapshot=snapshot, error="",
              stage="setup")
     upstream, style, model_name, key = endpoint(prof, model, prov, harness)
@@ -568,7 +578,8 @@ def summarize(prof, bench, stages, final, stage_grades, run_dir):
         **{k: pm.get(k) for k in ("requests", "http_errors", "budget_blocked", "length_truncations", "total_prompt_tokens",
                                   "prefill_tokens", "cached_prompt_tokens", "cache_write_tokens", "generated_tokens",
                                   "reasoning_tokens", "reasoning_chars", "cache_hit_ratio", "peak_context_tokens",
-                                  "decode_tps", "prefill_tps", "ttft_median_s", "model_time_s")},
+                                  "decode_tps", "prefill_tps", "ttft_median_s", "model_time_s", "draft_tokens",
+                                  "draft_accepted", "draft_acceptance")},
         "context_utilization": round(pm["peak_context_tokens"] / ctx, 3) if pm.get("peak_context_tokens") and ctx else None,
         "gpu_energy_wh": energy, "gpu_peak_vram_mib": max((g.get("gpu_peak_vram_mib") or 0) for g in gpus) or None,
         "gpu_vram_total_mib": max((g.get("gpu_vram_total_mib") or 0) for g in gpus) or None,
@@ -657,8 +668,11 @@ def execute_plan(ctx):
                 ctx.log(f"Loading {model['name']} (ctx {prof['params']['ctx']:,})")
                 for r in runs:
                     _set_run(r["id"], stage="loading model")
-                load_s = llamacpp.server.start(paths[0], profiles.launch_params(prof["params"]), run_root / f"server_{pid}.log",
-                                               host=sandbox.llama_bind_host(), ctx=ctx)
+                launch = profiles.launch_params(live["params"])
+                ctx.log(f"Placement: {json.dumps({k: v for k, v in (live['placement'] or {}).items() if k != 'alternatives'})}")
+                load_s, launch = llamacpp.server.start_profile(paths[0], launch, run_root / f"server_{pid}.log",
+                                                               host=sandbox.llama_bind_host(), ctx=ctx)
+                prof = {**prof, "launch": launch}
                 rep = llamacpp.server.load_report()
                 ctx.log(f"Loaded in {load_s}s: {json.dumps(rep)[:400]}")
                 for r in runs:

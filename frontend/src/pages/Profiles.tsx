@@ -14,7 +14,7 @@ export function SmokeSummary({ smoke }: { smoke: any }) {
   if (smoke.error && !smoke.tool_call_ok) return <Badge tone="danger" title={smoke.error}>Test failed</Badge>;
   return (
     <span className="row wrap" style={{ gap: 6 }}>
-      {smoke.decode_tps && <Badge tone="info" title="decode speed in the quick test"><Zap size={11} />{smoke.decode_tps} tok/s</Badge>}
+      {smoke.decode_tps && <Badge tone="info" title={`decode speed in the quick test${smoke.draft_acceptance != null ? `; ${Math.round(smoke.draft_acceptance * 100)}% of MTP drafts accepted` : ""}${smoke.prefill_tps ? `; prompts at ${smoke.prefill_tps} tok/s` : ""}`}><Zap size={11} />{smoke.decode_tps} tok/s</Badge>}
       <Badge tone={smoke.tool_call_ok ? "ok" : "danger"} title={smoke.tool_call_detail}>{smoke.tool_call_ok ? "tool calls work" : "tool calls fail"}</Badge>
       {smoke.spill_detected && <Badge tone="danger">spilled to RAM</Badge>}
     </span>
@@ -86,7 +86,9 @@ export default function Profiles() {
           <Badge>{fmtCtx(p.params.ctx)} ctx</Badge>
           {p.kind === "local" && p.params.cache_k && <Badge>KV {p.params.cache_k}{p.params.cache_v !== p.params.cache_k ? `/${p.params.cache_v}` : ""}</Badge>}
           {p.kind === "local" && p.params.gpu_layers !== undefined && p.params.gpu_layers !== "all" && <Badge tone="warn">{p.params.gpu_layers} GPU layers</Badge>}
-          {p.kind === "local" && p.params.n_cpu_moe > 0 && <Badge tone="warn">{p.params.n_cpu_moe} MoE layers on CPU</Badge>}
+          {p.kind === "local" && p.params.moe_placement === "layers" && p.params.n_cpu_moe > 0 && <Badge tone="warn">{p.params.n_cpu_moe} MoE layers on CPU</Badge>}
+          {p.kind === "local" && p.smoke?.placement?.moe_placement === "cache" && <Badge tone="info" title="experts in RAM, the busiest cached on the GPU">expert cache</Badge>}
+          {p.kind === "local" && p.smoke?.placement?.mtp && <Badge tone="info" title={`drafts with the model's MTP head, ${p.smoke.placement.mtp_draft_max} tokens a step`}>MTP</Badge>}
           {p.kind === "cloud" && p.params.reasoning_effort && <Badge>reasoning {p.params.reasoning_effort}</Badge>}
           {p.kind === "cloud" && p.pricing?.input !== undefined && <Badge>{fmtUsd(p.pricing.input)} / {fmtUsd(p.pricing.output)} per M</Badge>}
         </div>

@@ -1,7 +1,7 @@
 {
   "name": "llmdyno",
-  "version": "0.7.1",
-  "description": "Benchmark local and cloud LLMs as coding agents from JavaScript or TypeScript: a typed client for the LLMDyno server, and npx llmdyno to start it.",
+  "version": "0.8.0",
+  "description": "Benchmark local and cloud LLMs as coding agents from JavaScript or TypeScript: a typed client for the LLMDyno server (with launch specs that run local models fast: MTP drafting, a MoE expert cache), and npx llmdyno to start it.",
   "keywords": [
     "llm",
     "benchmark",
@@ -25,6 +25,8 @@
     "litellm",
     "python",
     "dashboard",
+    "speculative-decoding",
+    "mixture-of-experts",
     "zynxtech"
   ],
   "homepage": "https://zynxtech.in/projects/llmdyno/",

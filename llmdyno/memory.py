@@ -17,8 +17,13 @@ DEVICE_OVERHEAD_MIB = {"cuda": CUDA_OVERHEAD_MIB, "metal": 160, "vulkan": 300, "
 LOW_BIT = ("IQ1", "IQ2", "Q2_K", "TQ1", "TQ2")
 
 
+def mtp_on(params):
+    return params.get("mtp") == "on"
+
+
 def kv_layers(meta, params):
-    """Per-layer KV cache bytes at the profile's context (index = layer)."""
+    """Per-layer KV cache bytes at the profile's context (index = layer). Multi-token-prediction layers get a cache
+    only when the profile drafts with them (mtp "on")."""
     ctx = int(params["ctx"])
     ub = int(params.get("ubatch") or 512)
     n_layer = meta["n_layer"]
@@ -32,8 +37,11 @@ def kv_layers(meta, params):
     klen_swa = meta.get("key_length_swa") or klen
     vlen_swa = meta.get("value_length_swa") or vlen
     out = []
+    drafting = mtp_on(params)
     for i in range(n_layer):
-        if meta["recurrent_layers"][i] or i >= n_layer - shared - nextn or not meta["n_head_kv"][i]:
+        is_nextn = nextn and i >= n_layer - nextn
+        if meta["recurrent_layers"][i] or not meta["n_head_kv"][i] or (is_nextn and not drafting) or (
+                not is_nextn and i >= n_layer - shared - nextn):
             out.append(0)
             continue
         is_swa = meta["swa_layers"][i] and not params.get("swa_full")
@@ -72,6 +80,27 @@ def compute_bytes(meta, params):
     return logits + 35 * MIB + per_ctx + extra
 
 
+# The expert cache takes a little more than its nominal size (its index and upload buffers): measured peaks were 3.9%
+# and 4.3% above it for Qwen4-35B-A3B with a 10 GB cache (llama.cpp b13171).
+EXPERT_CACHE_OVERHEAD = 1.045
+
+
+def draft_compute_bytes(meta, params):
+    """The MTP draft context's compute buffer: logits for one draft batch plus the same per-context term as the main
+    context, scaled to the draft batch. 0.8 of that matched the measured cost of drafting (Qwen3.8-27B at 64k: the
+    whole draft, layer and buffers, took 803 MiB)."""
+    ub = int(params.get("spec_draft_ubatch") or params.get("ubatch") or 512)
+    ctx = int(params["ctx"])
+    return 0.8 * (meta["n_vocab"] * ub * 4 + 35 * MIB + ctx / 1024 * MIB * ub / 512)
+
+
+def mtp_bytes(meta, params):
+    """What drafting with the model's MTP head adds on the GPU: its layer, its KV cache and the draft compute buffer."""
+    on = estimate(meta, {**params, "mtp": "on"})["gpu_total"]
+    off = estimate(meta, {**params, "mtp": "off"})["gpu_total"]
+    return max(0, on - off) * MIB
+
+
 def placement(meta, params):
     """Which layers / experts live on the GPU."""
     n_layer = meta["n_layer"]
@@ -91,9 +120,10 @@ def estimate(meta, params, overhead_mib=CUDA_OVERHEAD_MIB):
     kv = kv_layers(meta, params)
     w_gpu = w_cpu = 0
     nextn = meta.get("nextn_layers") or 0
+    drafting = mtp_on(params)
     for i in range(meta["n_layer"]):
-        if i >= meta["n_layer"] - nextn:
-            continue                                   # multi-token-prediction layers are not loaded for decoding
+        if i >= meta["n_layer"] - nextn and not drafting:
+            continue                                   # multi-token-prediction layers load only to draft tokens
         lb, eb = meta["layer_bytes"][i], meta["expert_bytes"][i]
         if i in gpu_layers:
             moved = eb if i < cpu_moe else 0
@@ -109,12 +139,20 @@ def estimate(meta, params, overhead_mib=CUDA_OVERHEAD_MIB):
     else:
         w_cpu += out_b
     w_cpu += meta.get("embd_bytes") or 0               # token embeddings stay in host memory
+    if params.get("load_mode") == "none":
+        # per-layer token tables (Qwen4's n-gram table, Gemma's per-layer embeddings) are read on demand through the
+        # memory map; loaded without one they are resident in RAM
+        w_cpu += meta.get("per_layer_embd_bytes") or 0
     kv_gpu = sum(b for i, b in enumerate(kv) if i in gpu_layers)
     kv_cpu = sum(kv) - kv_gpu
     rs = recurrent_state_bytes(meta, params)
     comp = compute_bytes(meta, params) if gpu_layers else 0
+    if drafting and gpu_layers:
+        comp += draft_compute_bytes(meta, params)
     gpu = {"weights": w_gpu / MIB, "kv": (kv_gpu + rs) / MIB, "compute": comp / MIB,
            "overhead": overhead_mib if gpu_layers else 0}
+    if params.get("moe_cache_mib") and gpu_layers:
+        gpu["expert_cache"] = float(params["moe_cache_mib"]) * EXPERT_CACHE_OVERHEAD
     cpu = {"weights": w_cpu / MIB, "kv": kv_cpu / MIB, "compute": (meta["n_vocab"] * 4 * 512 + 96 * MIB) / MIB}
     return {"gpu": {k: round(v) for k, v in gpu.items()}, "gpu_total": round(sum(gpu.values())),
             "cpu": {k: round(v) for k, v in cpu.items()}, "cpu_total": round(sum(cpu.values())),
@@ -135,50 +173,101 @@ def from_fit(fit, overhead_mib=CUDA_OVERHEAD_MIB):
             "device": d["dev"], "source": "llama-fit-params", "fitted_ngl": fit.get("fitted_ngl")}
 
 
+GPU_BW_EFFICIENCY = 0.78        # share of the GPU's memory bandwidth decoding reaches (llama.cpp b13171, RTX 5080)
+CPU_BW_BYTES_S = 36e9           # experts read from system RAM: dual-channel DDR5 at about 60% of its peak
+PER_LAYER_S = {"dense": 20e-6, "moe": 60e-6}   # fixed cost per layer and token: kernel launches, synchronisation, routing
+CPU_EXPERT_LAYER_S = 135e-6     # each layer whose experts the CPU computes hands work back and forth with the GPU
+CACHE_HIT_EXPONENT = 0.4
+
+
+def cache_hit_rate(cache_mib, expert_bytes):
+    """Share of expert reads the GPU expert cache serves. Routing favours some experts, so a cache holding a share s of
+    all experts serves more than s of the reads; s ** 0.4 fits the 0.8.0 measurements."""
+    if not cache_mib or not expert_bytes:
+        return 0.0
+    return min(1.0, (cache_mib * MIB / expert_bytes) ** CACHE_HIT_EXPONENT)
+
+
+def mtp_speedup(meta, params):
+    """Generation speed-up from drafting with the model's MTP head, measured on an RTX 5080 (llama.cpp b13171):
+    Qwen3.8-27B (dense, all on the GPU) 66 → 113 / 121 / 125 tok/s with 2 / 3 / 4 drafted tokens; Qwen4-35B-A3B with
+    its experts in RAM and an expert cache 123 → 168 with 2. Rough: acceptance depends on the text."""
+    if params.get("mtp") != "on":
+        return 1.0
+    n = int(params.get("mtp_draft_max") or 2)
+    if meta.get("expert_count") and (params.get("n_cpu_moe") or 0) > 0:
+        return {1: 1.15, 2: 1.29, 3: 1.27, 4: 1.24}.get(n, 1.2)
+    return {1: 1.4, 2: 1.7, 3: 1.82, 4: 1.88}.get(n, 1.85)
+
+
 def decode_tps_estimate(meta, params, mem, gpu):
-    """Bandwidth roofline: bytes touched per token / effective bandwidth. Rough, shown with a tilde."""
+    """Bandwidth roofline: bytes read per generated token, on the GPU and from system RAM, over effective bandwidth,
+    plus a fixed cost per layer, times the MTP speed-up. Rough, shown with a tilde."""
     if not gpu or not gpu.get("bandwidth_gbs"):
         return None
-    active = meta["total_bytes"]
-    if meta.get("expert_count") and meta.get("expert_used"):
-        exp = sum(meta["expert_bytes"])
-        active = active - exp + exp * meta["expert_used"] / meta["expert_count"]
-    embd = meta.get("embd_bytes") or 0
-    active -= embd
-    # token embeddings live in host memory but only one row is read per token, so they do not slow decoding
-    cpu_share = max(mem["cpu"]["weights"] * MIB - embd, 0) / max(meta["total_bytes"], 1)
-    gpu_time = active * (1 - cpu_share) / (gpu["bandwidth_gbs"] * 1e9 * 0.62)
-    cpu_time = active * cpu_share / (60e9 * 0.6)                 # dual-channel DDR5 class
-    # Each layer also costs a fixed time per token (kernel launches, synchronisation), more for MoE routing. Calibrated
-    # on an RTX 5080: Qwen3.6 35B-A3B measured 163 tok/s (roofline alone said 294), gpt-oss-20b 178 (231), and
-    # Qwen3.8 27B dense 53 (50).
-    per_layer = 60e-6 if meta.get("expert_count") else 20e-6
-    t = gpu_time + cpu_time + per_layer * int(meta.get("n_layer") or 0)
-    return round(1 / t, 1) if t > 0 else None
+    n_layer = int(meta.get("n_layer") or 0)
+    nextn = int(meta.get("nextn_layers") or 0)
+    moe = bool(meta.get("expert_count") and meta.get("expert_used"))
+    frac = meta["expert_used"] / meta["expert_count"] if moe else 1.0
+    gpu_layers, output_gpu, cpu_moe = placement(meta, params)
+    hit = cache_hit_rate(params.get("moe_cache_mib"), sum(meta.get("expert_bytes") or []))
+    gpu_b = cpu_b = 0.0
+    cpu_expert_layers = 0
+    for i in range(n_layer - nextn):                     # the MTP layer drafts; mtp_speedup accounts for it
+        lb, eb = meta["layer_bytes"][i], meta["expert_bytes"][i]
+        dense_part, expert_read = lb - eb, eb * frac
+        if i not in gpu_layers:
+            cpu_b += dense_part + expert_read
+            continue
+        gpu_b += dense_part
+        if i < cpu_moe:
+            gpu_b += expert_read * hit
+            cpu_b += expert_read * (1 - hit)
+            cpu_expert_layers += 1 if eb and not hit else 0     # the expert cache runs inside the GPU graph
+        else:
+            gpu_b += expert_read
+    out_b = (meta.get("embd_bytes") if meta.get("tied_embeddings") else meta.get("output_bytes")) or 0
+    if output_gpu:
+        gpu_b += out_b
+    else:
+        cpu_b += out_b
+    # token embeddings and per-layer token tables are read one row per token, so they do not slow decoding
+    t = gpu_b / (gpu["bandwidth_gbs"] * 1e9 * GPU_BW_EFFICIENCY) + cpu_b / CPU_BW_BYTES_S + \
+        PER_LAYER_S["moe" if moe else "dense"] * n_layer + CPU_EXPERT_LAYER_S * cpu_expert_layers
+    return round(mtp_speedup(meta, params) / t, 1) if t > 0 else None
 
 
 def warning(level, code, text, fix=None):
     return {"level": level, "code": code, "text": text, "fix": fix}
 
 
-def check(meta, params, specs, fit=None, os_name="nt", benchmarks=None):
-    """Verdict + warnings. `fit` is an optional llama-fit-params result (exact, local files only)."""
+def check(meta, params, specs, fit=None, os_name="nt", benchmarks=None, caps=None):
+    """Verdict + warnings. `fit` is an optional llama-fit-params result (exact, local files only). The profile's
+    automatic settings (expert placement, MTP drafting, loading) are first resolved for this machine, and the result
+    describes that configuration: `params` is what llama-server will be started with, `placement` why."""
+    from .inference import placement as placement_mod
     from .system.specs import primary_gpu
 
     g = primary_gpu(specs)
     overhead = DEVICE_OVERHEAD_MIB.get((g or {}).get("backend"), CUDA_OVERHEAD_MIB) if g else 0
-    est = estimate(meta, params, overhead)
-    exact = from_fit(fit, overhead) if fit else None
-    mem = exact or est
     # Apple Silicon (and Snapdragon) GPUs share system RAM: "VRAM" is the share the OS lets the GPU wire down
     unified = bool(g and g.get("unified"))
     free = (g.get("vram_free_mib") or g.get("vram_total_mib") or 0) if g else 0
     total = (g.get("vram_total_mib") or 0) if g else 0
     ram_avail = specs["memory"]["available_bytes"] / MIB
     ram_total = specs["memory"]["total_bytes"] / MIB
+    if caps is None:
+        caps = _installed_capabilities()
+    asked = params
+    params = placement_mod.resolve(meta, params, free if g else 0, caps, ram_avail, unified=unified) if g else \
+        {**params, "placement": None}
+    est = estimate(meta, params, overhead)
+    exact = from_fit(fit, overhead) if fit else None
+    mem = exact or est
     need_gpu = mem["gpu_total"] if g else 0
     need_cpu = mem["cpu_total"] + (0 if g else mem["gpu_total"])
     headroom = free - need_gpu
+    margin = int(params.get("fit_margin_mib") if params.get("fit_margin_mib") is not None else 1024)
     w = []
     ctx = int(params["ctx"])
     ngl_all = params.get("gpu_layers", "all") in ("all", None, -1, 999)
@@ -208,12 +297,13 @@ def check(meta, params, specs, fit=None, os_name="nt", benchmarks=None):
         else:
             w.append(warning("danger", "oom", f"Needs {need_gpu / 1024:.1f} GB on the GPU but only {free / 1024:.1f} GB is free: "
                              "llama-server will fail to allocate (out of memory).", fix=_shrink_fix(meta, params, -headroom)))
-    elif headroom < 600:
+    elif headroom < margin:
         verdict = "tight"
-        w.append(warning("warning", "tight", f"Only {headroom:.0f} MiB of {gpu_word} would remain. Browsers, the desktop and "
-                         f"other apps also use {gpu_word}, so this can tip into a "
-                         f"{'swap' if unified else 'spill or OOM'} mid-run.",
-                         fix=_shrink_fix(meta, params, 600 - headroom, unified=unified)))
+        w.append(warning("warning", "tight", f"Only {headroom:.0f} MiB of {gpu_word} would remain, less than the "
+                         f"{margin} MiB safety margin. Long prompts grow llama.cpp's buffers, and browsers, the desktop "
+                         f"and other apps also use {gpu_word}, so this can tip into a "
+                         f"{'swap' if unified else 'spill (Windows) or OOM'} mid-run.",
+                         fix=_shrink_fix(meta, params, margin - headroom, unified=unified)))
     else:
         verdict = "fits"
 
@@ -221,16 +311,39 @@ def check(meta, params, specs, fit=None, os_name="nt", benchmarks=None):
         w.append(warning("warning", "autofit", "llama.cpp's auto-fit (on by default) keeps a 1 GiB margin and would move "
                          "layers to the CPU here without telling you. LLMDyno launches with auto-fit off and your "
                          "exact layer count; leave it on only if you accept silent offload."))
-    if g and (mem["cpu"]["weights"] > (meta.get("embd_bytes", 0) / MIB) + 64):
-        moved_gb = (mem["cpu"]["weights"] - meta.get("embd_bytes", 0) / MIB) / 1024
+    host_only = (meta.get("embd_bytes", 0) + (meta.get("per_layer_embd_bytes", 0) if params.get("load_mode") == "none"
+                                                else 0)) / MIB
+    pl = params.get("placement") or {}
+    if g and (mem["cpu"]["weights"] > host_only + 64):
+        moved_gb = (mem["cpu"]["weights"] - host_only) / 1024
         what = "MoE expert weights" if params.get("n_cpu_moe") else "layers"
         if unified:
             w.append(warning("warning", "cpu_offload", f"{moved_gb:.1f} GB of {what} run on the CPU. With unified memory "
                              "this saves no memory (it is the same RAM) and only slows decoding; keep everything on the GPU.",
-                             fix={"label": "Run all layers on the GPU", "params": {"gpu_layers": "all", "n_cpu_moe": 0}}))
+                             fix={"label": "Run all layers on the GPU", "params": {"gpu_layers": "all", "n_cpu_moe": 0,
+                                                                                  "moe_placement": "gpu"}}))
+        elif params.get("moe_placement") == "cache":
+            w.append(warning("info", "expert_cache", f"The experts ({moved_gb:.1f} GB) stay in system RAM with a "
+                             f"{params.get('moe_cache_mib', 0) / 1024:.1f} GB GPU cache of the busiest ones. Generation is "
+                             "faster than moving whole layers to the CPU, but prompts process about three times slower "
+                             "(measured on Qwen4-35B-A3B: 550-800 against 1,850-2,800 tok/s).",
+                             fix={"label": "Faster prompts: move experts by layer", "params": {"moe_placement": "layers"}}))
+        elif params.get("moe_placement") == "layers":
+            alt = next((a for a in pl.get("alternatives", []) if a.get("moe_placement") == "cache"), None)
+            w.append(warning("warning", "cpu_offload", f"{moved_gb:.1f} GB of {what} run on the CPU "
+                             f"({params.get('n_cpu_moe')} layers). Decode speed is then limited by system RAM bandwidth.",
+                             fix={"label": "Faster generation: GPU expert cache", "params": {"moe_placement": "cache"}}
+                             if alt and alt.get("moe_cache_mib", 0) >= 1024 else None))
         else:
             w.append(warning("warning", "cpu_offload", f"{moved_gb:.1f} GB of {what} run on the CPU. Decode speed is then "
                              "limited by system RAM bandwidth, typically 2-6x slower than fully on the GPU."))
+    if params.get("mtp") == "on":
+        w.append(warning("info", "mtp", f"Drafting with the model's own MTP head ({params.get('mtp_draft_max')} tokens "
+                         "a step): llama.cpp checks every drafted token, so answers are unchanged and generation is "
+                         "faster (about 2x for a dense model on the GPU).",
+                         fix={"label": "Turn MTP off", "params": {"mtp": "off"}}))
+    for note in pl.get("notes", []):
+        w.append(warning("info", "placement", note[:1].upper() + note[1:] + "."))
     if unified:
         need_cpu += need_gpu            # one pool of RAM feeds both
     if need_cpu > ram_avail * 0.9:
@@ -284,7 +397,31 @@ def check(meta, params, specs, fit=None, os_name="nt", benchmarks=None):
             "total_mib": total, "free_mib": free, "unified": unified, "backend": g.get("backend")},
             "headroom_mib": round(headroom) if g else None,
             "ram_available_mib": round(ram_avail), "decode_tps_estimate": decode_tps_estimate(meta, params, mem, g),
+            "prefill_note": PREFILL_NOTE.get(params.get("moe_placement")) if params.get("n_cpu_moe") else None,
+            "placement": params.get("placement"), "params": {k: v for k, v in params.items() if k != "placement"},
+            "requested": {k: asked.get(k) for k in ("mtp", "mtp_draft_max", "moe_placement", "moe_cache_mib",
+                                                    "load_mode", "n_cpu_moe")},
             "warnings": w}
+
+
+# What placing experts on the CPU costs in prompt processing; projected generation speed is decode_tps_estimate.
+PREFILL_NOTE = {
+    "cache": "prompt processing about 3x slower than with the experts on the GPU (measured 550-800 tok/s on "
+             "Qwen4-35B-A3B, RTX 5080)",
+    "layers": "prompt processing a little slower than with all experts on the GPU",
+}
+
+
+def _installed_capabilities():
+    """What the installed llama.cpp offers; before one is installed, what the build LLMDyno would install offers."""
+    try:
+        from .inference import llamacpp
+        if not llamacpp.installed()["installed"]:
+            return {"mtp": True, "moe_cache": True, "load_mode": True, "override_tensor": True, "draft_ubatch": True,
+                    "assumed": True}
+        return llamacpp.capabilities()
+    except Exception:  # noqa: BLE001 - a capability probe must never break a memory check
+        return {}
 
 
 def _shrink_fix(meta, params, need_mib, unified=False):
@@ -303,12 +440,16 @@ def _shrink_fix(meta, params, need_mib, unified=False):
             return {"label": f"Reduce context to {c // 1024}k", "params": {"ctx": c}}
     if unified:
         return None
-    if meta.get("expert_count"):
+    already = int(params.get("n_cpu_moe") or 0)
+    if meta.get("expert_count") and already < meta["n_layer"] and not params.get("moe_cache_mib"):
         acc = 0
         for i, eb in enumerate(meta["expert_bytes"]):
+            if i < already:                      # those layers' experts are in RAM already
+                continue
             acc += eb
             if acc >= need:
-                return {"label": f"Offload experts of {i + 1} layers to CPU", "params": {"n_cpu_moe": i + 1}}
+                return {"label": f"Offload experts of {i + 1} layers to CPU",
+                        "params": {"moe_placement": "layers", "n_cpu_moe": i + 1}}
     per_layer = max(meta["layer_bytes"]) or 1
     layers = min(meta["n_layer"], math.ceil(need / per_layer) + 1)
     return {"label": f"Offload {layers} layers to CPU", "params": {"gpu_layers": meta["n_layer"] - layers}}

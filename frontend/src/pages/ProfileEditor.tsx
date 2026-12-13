@@ -228,6 +228,7 @@ export default function ProfileEditor() {
               ) : (
                 <div className="col" style={{ gap: 14 }}>
                   <MemoryBar check={check} />
+                  <PlacementCard check={check} />
                   <div className="row">
                     <Button size="sm" icon={<RefreshCw size={13} />} loading={exactBusy} onClick={exact} title="Dry-run allocation with llama-fit-params using the exact arguments">Exact check</Button>
                     <span className="tiny muted">{check.memory.source === "llama-fit-params" ? "exact numbers shown" : "estimate shown; exact check takes ~2 s"}</span>
@@ -253,7 +254,7 @@ export default function ProfileEditor() {
           ) : (
             <CloudCostCard params={params} pricing={pricing} benchmarks={benchmarks.data || []} />
           )}
-          <Card title="Quick test" sub={kind === "local" ? "Loads the model, measures real VRAM, spill and tok/s, then checks a tool call." : "Two short requests: speed, then a tool call."}
+          <Card title="Quick test" sub={kind === "local" ? "Loads the model, measures real VRAM, spill, generation and prompt speed (with a 15k-token prompt) and MTP drafts, then checks a tool call." : "Two short requests: speed, then a tool call."}
             actions={!isNew && <Button size="sm" icon={<FlaskConical size={13} />} onClick={async () => {
               try {
                 if (dirty) await save(false);
@@ -276,6 +277,29 @@ export default function ProfileEditor() {
   );
 }
 
+/** "Expert cache 10.0 GB · MTP 2 · loaded into RAM": what the automatic settings resolved to. */
+export function placementLabel(pl: any): string {
+  if (!pl) return "–";
+  const parts: string[] = [];
+  if (pl.moe_placement === "cache") parts.push(`Experts in RAM, GPU expert cache ${(pl.moe_cache_mib / 1024).toFixed(1)} GB`);
+  else if (pl.moe_placement === "layers") parts.push(pl.n_layer && pl.n_cpu_moe >= pl.n_layer ? "All experts in RAM" : `Experts of ${pl.n_cpu_moe} layers in RAM`);
+  else parts.push("Everything on the GPU");
+  parts.push(pl.mtp ? `MTP drafting, ${pl.mtp_draft_max} tokens` : "no MTP drafting");
+  if (pl.load_mode === "none") parts.push("loaded into RAM");
+  return parts.join(" · ");
+}
+
+function PlacementCard({ check }: { check: any }) {
+  const pl = check?.placement;
+  if (!pl) return null;
+  return (
+    <div className="col" style={{ gap: 4 }}>
+      <div className="small"><b>Runs as:</b> {placementLabel(pl)}</div>
+      {check.decode_tps_estimate && <div className="tiny muted">Projected generation ~{check.decode_tps_estimate} tok/s{check.prefill_note ? `; ${check.prefill_note}` : ""}. The quick test measures both.</div>}
+    </div>
+  );
+}
+
 function SmokeResult({ smoke: initial, id }: { smoke: any; id: string }) {
   const [smoke, setSmoke] = useState(initial);
   const job = useLatestJob("smoke", id);
@@ -290,10 +314,12 @@ function SmokeResult({ smoke: initial, id }: { smoke: any; id: string }) {
       {smoke.error && <Notice tone={smoke.tool_call_ok ? "warning" : "danger"}>{smoke.error}</Notice>}
       <KV items={[
         ...(smoke.load_s !== undefined ? [["Load time", `${smoke.load_s}s`] as [string, string]] : []),
-        ...(smoke.vram_used_mib !== undefined && smoke.vram_used_mib !== null ? [["Real VRAM used", `${fmtNum(smoke.vram_used_mib)} MiB (projected ${fmtNum(smoke.projected_gpu_mib)})`] as [string, string]] : []),
-        ...(smoke.shared_delta_mib !== undefined && smoke.shared_delta_mib !== null ? [["Spill to shared RAM", `${smoke.shared_delta_mib} MiB`] as [string, string]] : []),
-        ...(smoke.decode_tps ? [["Decode speed", `${smoke.decode_tps} tok/s`] as [string, string]] : []),
-        ...(smoke.prefill_tps ? [["Prefill speed", `${smoke.prefill_tps} tok/s`] as [string, string]] : []),
+        ...(smoke.vram_used_mib !== undefined && smoke.vram_used_mib !== null ? [["Real VRAM used", `${fmtNum(smoke.vram_used_mib)} MiB after loading${smoke.peak_vram_mib ? `, ${fmtNum(smoke.peak_vram_mib)} MiB at peak` : ""} (projected ${fmtNum(smoke.projected_gpu_mib)})`] as [string, string]] : []),
+        ...(smoke.shared_delta_mib !== undefined && smoke.shared_delta_mib !== null ? [["Shared-memory growth", `${fmtNum(smoke.shared_delta_mib)} MiB${smoke.spill_detected ? " (spill)" : smoke.shared_delta_mib > 1024 ? " (experts held in RAM; not a spill, VRAM had room)" : ""}`] as [string, string]] : []),
+        ...(smoke.decode_tps ? [["Decode speed", `${smoke.decode_tps} tok/s${smoke.deep_decode_tps ? `; ${smoke.deep_decode_tps} tok/s after a ${Math.round((smoke.long_prompt_tokens || 0) / 1000)}k-token prompt` : ""}`] as [string, string]] : []),
+        ...(smoke.draft_acceptance !== undefined && smoke.draft_acceptance !== null ? [["MTP drafts accepted", `${Math.round(smoke.draft_acceptance * 100)}% of ${fmtNum(smoke.draft_tokens)} drafted tokens`] as [string, string]] : []),
+        ...(smoke.prefill_tps ? [["Prompt speed", `${smoke.prefill_tps} tok/s${smoke.long_prompt_tokens ? ` (${fmtNum(smoke.long_prompt_tokens)}-token prompt)` : ""}`] as [string, string]] : []),
+        ...(smoke.placement?.moe_placement ? [["Placement", placementLabel(smoke.placement)] as [string, string]] : []),
         ...(smoke.latency_s ? [["Latency", `${smoke.latency_s}s`] as [string, string]] : []),
         ["Tool call", smoke.tool_call_detail || "–"],
         ...(smoke.cost_usd !== undefined ? [["Cost", fmtUsd(smoke.cost_usd)] as [string, string]] : []),
@@ -383,27 +409,55 @@ function LocalParams({ params: p, set, model, nLayer }: { params: any; set: (x: 
           </div>
         </Field>
         {moe && (
-          <Field label="MoE expert layers on CPU" className="full" tip="Keeps the expert weights of the first N layers in system RAM: the usual way to run a MoE bigger than VRAM. Attention stays on the GPU."
-            hint={p.n_cpu_moe ? `${p.n_cpu_moe} of ${nLayer} layers' experts in RAM` : "0 = all experts on the GPU"}>
+          <Field label="Where the experts go" className="full"
+            tip="Auto keeps every expert on the GPU when the model fits. When it doesn't, the expert cache keeps all experts in RAM and the busiest on the GPU: faster generation, about 3x slower prompts. 'By layer' moves whole layers' experts to RAM: faster prompts, slower generation."
+            hint={p.moe_placement === "layers" ? "Moves the experts of the first N layers to system RAM" : p.moe_placement === "cache" ? "Empty size = everything left after the rest and the safety margin" : "Chosen for this GPU when the model loads"}>
+            <Segmented value={p.moe_placement || "auto"} onChange={(v) => set({ moe_placement: v })} options={[
+              { value: "auto", label: "Auto" }, { value: "gpu", label: "All on GPU" }, { value: "cache", label: "Expert cache" }, { value: "layers", label: "By layer" }]} />
+          </Field>
+        )}
+        {moe && p.moe_placement === "layers" && (
+          <Field label="MoE expert layers on CPU" className="full" tip="Keeps the expert weights of the first N layers in system RAM. Attention stays on the GPU. 0 = the fewest that fit."
+            hint={p.n_cpu_moe ? `${p.n_cpu_moe} of ${nLayer} layers' experts in RAM` : "0 = the fewest layers that fit"}>
             <div className="slider-row">
               <input type="range" min={0} max={nLayer} value={p.n_cpu_moe || 0} onChange={(e) => set({ n_cpu_moe: +e.target.value })} aria-label="MoE layers on CPU" />
               <NumInput value={p.n_cpu_moe || 0} onChange={(v) => set({ n_cpu_moe: Math.round(v || 0) })} min={0} max={nLayer} />
             </div>
           </Field>
         )}
+        {moe && p.moe_placement === "cache" && (
+          <Field label="Expert cache size" hint="Empty = sized automatically">
+            <NumInput allowEmpty value={p.moe_cache_mib} onChange={(v) => set({ moe_cache_mib: v === null ? null : Math.round(v) })} min={256} max={262144} placeholder="auto" suffix="MiB" />
+          </Field>
+        )}
         <Field label="llama.cpp auto-fit" tip="llama.cpp can silently reduce GPU layers to keep a memory margin. Off = LLMDyno controls placement exactly, and warns you instead.">
           <Toggle checked={!!p.auto_fit} onChange={(v) => set({ auto_fit: v })} label={p.auto_fit ? "On (may offload silently)" : "Off (recommended)"} />
         </Field>
-        <Field label="Safety margin" hint="Kept free when checking fit">
+        <Field label="Safety margin" hint="VRAM kept free; on Windows less than ~1 GB can spill">
           <NumInput value={p.fit_margin_mib ?? 1024} onChange={(v) => set({ fit_margin_mib: v ?? 1024 })} min={0} max={8192} suffix="MiB" />
         </Field>
       </Group>
+      {(model?.meta?.nextn_layers || 0) > 0 && (
+        <Group title="MTP drafting" sub="This model has a built-in multi-token-prediction head. llama.cpp checks every drafted token, so answers are the same, only faster.">
+          <Field label="MTP" tip="Auto turns it on when the installed llama.cpp supports it and it fits with the safety margin. Measured on an RTX 5080: Qwen3.8-27B 66 → 125 tok/s.">
+            <Segmented value={p.mtp || "auto"} onChange={(v) => set({ mtp: v })} options={[{ value: "auto", label: "Auto" }, { value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+          </Field>
+          <Field label="Tokens drafted per step" hint="Empty = 4 for a dense model, 2 with experts in RAM">
+            <NumInput allowEmpty value={p.mtp_draft_max} onChange={(v) => set({ mtp_draft_max: v === null ? null : Math.round(v) })} min={1} max={16} placeholder="auto" />
+          </Field>
+        </Group>
+      )}
       <Group title="Performance">
         <Field label="CPU threads" hint="Empty = automatic"><NumInput allowEmpty value={p.threads} onChange={(v) => set({ threads: v === null ? null : Math.round(v) })} min={1} max={256} placeholder="auto" /></Field>
         <Field label="Parallel slots" tip="Each slot gets ctx / slots tokens. Agents run one at a time, so 1 is right for benchmarking."><NumInput value={p.parallel ?? 1} onChange={(v) => set({ parallel: Math.max(1, Math.round(v || 1)) })} min={1} max={16} /></Field>
         <Field label="Batch size" hint="Empty = 2048"><NumInput allowEmpty value={p.batch} onChange={(v) => set({ batch: v === null ? null : Math.round(v) })} min={32} max={16384} placeholder="2048" /></Field>
         <Field label="Micro-batch (ubatch)" hint="Empty = 512; larger speeds up prefill but needs more compute memory"><NumInput allowEmpty value={p.ubatch} onChange={(v) => set({ ubatch: v === null ? null : Math.round(v) })} min={32} max={8192} placeholder="512" /></Field>
-        <Field label="Memory mapping"><div className="col"><Checkbox checked={!!p.mlock} onChange={(v) => set({ mlock: v })}>Lock model in RAM (mlock)</Checkbox><Checkbox checked={!!p.no_mmap} onChange={(v) => set({ no_mmap: v })}>Disable mmap</Checkbox></div></Field>
+        <Field label="Loading" tip="Auto loads tensors that live on the CPU fully into RAM (faster than memory-mapping them), when the RAM allows; otherwise the file stays memory-mapped.">
+          <div className="col">
+            <Segmented value={p.no_mmap ? "none" : p.load_mode || "auto"} onChange={(v) => set({ load_mode: v, no_mmap: false })} options={[{ value: "auto", label: "Auto" }, { value: "mmap", label: "Memory-map" }, { value: "none", label: "Into RAM" }]} />
+            <Checkbox checked={!!p.mlock} onChange={(v) => set({ mlock: v })}>Lock model in RAM (mlock)</Checkbox>
+          </div>
+        </Field>
       </Group>
       <Card title="Sampling" sub="Empty fields use the model's defaults." actions={Object.keys(rec).length > 0 && (
         <Button size="sm" icon={<Sparkles size={13} />} onClick={() => set({ sampling: { temperature: rec.temp !== undefined ? +Number(rec.temp).toFixed(2) : null, top_p: rec.top_p !== undefined ? +Number(rec.top_p).toFixed(2) : null, top_k: rec.top_k ?? null, min_p: rec.min_p !== undefined ? +Number(rec.min_p).toFixed(3) : null } })}>Use model's recommended</Button>)}>

@@ -137,8 +137,11 @@ def check(force=False):
                                   "LLMDyno's data folder and switches to it; your folder is left as it is.")
             out.append(_dep("llama_cpp_version", "llama.cpp version", "recommended", not up["outdated"],
                             up["note"] if up["outdated"] else
-                            f"{up['version']} is current (newest: {up['latest']}, {up['behind']} builds newer)"
-                            if up["behind"] else f"{up['version']} is the newest release",
+                            (f"{up['version']} is current (newest: {up['latest']}, {up['behind']} builds newer)"
+                             if up["behind"] else f"{up['version']} is the newest release")
+                            + (f"; newer builds change speculative decoding or MoE offload: "
+                               f"{'; '.join(up['speed_changes'][:3])}" if up.get("speed_changes") and not up["outdated"]
+                               else ""),
                             [act] if up["outdated"] else [],
                             "llama.cpp ships new builds every day. New model architectures and speed-ups arrive that "
                             "way, so an old build may refuse a new model or run it slower. Runs record the build they "

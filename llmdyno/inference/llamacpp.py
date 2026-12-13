@@ -15,6 +15,7 @@ import psutil
 
 from .. import config
 from ..system import specs as sysspecs
+from . import placement
 
 RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=12"
 IS_WIN = os.name == "nt"
@@ -175,29 +176,45 @@ def installed():
 # ------------------------------------------------------------------ is it current?
 # llama.cpp publishes a build for nearly every merged change, 20 to 40 a day. New model architectures, tokenizers and
 # speed-ups arrive that way, so a build a few weeks old can be unable to load a new model or noticeably slower.
-OUTDATED_BUILDS = 200                     # about a week of releases
+OUTDATED_BUILDS = 100                     # about four days of releases
 _LATEST_TTL_S = 6 * 3600
+# Changes that move LLMDyno's measured speeds: speculative decoding (MTP drafting) and MoE expert offload. A newer build
+# that touches them is worth knowing about even when the installed one is otherwise recent.
+SPEED_CHANGE_RE = re.compile(r"\b(spec(ulative)?|draft|mtp|moe|moe-cache|n-cpu-moe|experts?|offload)\b", re.I)
+
+
+def _release_title(body):
+    """The change a llama.cpp release was cut for: the first line of its notes that is not markup."""
+    for line in (body or "").splitlines():
+        line = line.strip()
+        if line and not line.startswith("<"):
+            return line[:200]
+    return ""
 
 
 def latest_release(refresh=False):
-    """{tag, build, published_at, checked_at} for llama.cpp's newest release, asked of GitHub at most every six hours
-    (kept in <data>/cache/llama_cpp_latest.json). None when GitHub can't be reached and nothing is cached."""
+    """{tag, build, published_at, checked_at, recent} for llama.cpp's newest release, asked of GitHub at most every six
+    hours (kept in <data>/cache/llama_cpp_latest.json); `recent` lists the last hundred builds with the change each was
+    cut for. None when GitHub can't be reached and nothing is cached."""
     cache = config.DATA / "cache" / "llama_cpp_latest.json"
     old = None
     try:
         old = json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
-    if old and not refresh and time.time() - old.get("checked_at", 0) < _LATEST_TTL_S:
+    if old and not refresh and time.time() - old.get("checked_at", 0) < _LATEST_TTL_S and "recent" in old:
         return old
     try:
-        r = httpx.get(RELEASES_API, timeout=8, headers={"Accept": "application/vnd.github+json"})
+        r = httpx.get(RELEASES_API.replace("per_page=12", "per_page=100"), timeout=10,
+                      headers={"Accept": "application/vnd.github+json"})
         r.raise_for_status()
-        rel = next(x for x in r.json() if re.fullmatch(r"b\d+", x.get("tag_name", "")))
-    except (httpx.HTTPError, StopIteration, ValueError, KeyError):
+        rels = [x for x in r.json() if re.fullmatch(r"b\d+", x.get("tag_name", ""))]
+        rel = rels[0]
+    except (httpx.HTTPError, IndexError, ValueError, KeyError):
         return old
     out = {"tag": rel["tag_name"], "build": int(rel["tag_name"][1:]), "published_at": rel.get("published_at"),
-           "checked_at": time.time()}
+           "checked_at": time.time(),
+           "recent": [{"build": int(x["tag_name"][1:]), "title": _release_title(x.get("body"))} for x in rels]}
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(out), encoding="utf-8")
@@ -229,10 +246,17 @@ def update_status(refresh=False):
         return out
     out["behind"] = max(0, rel["build"] - inst["build"])
     out["outdated"] = out["behind"] >= OUTDATED_BUILDS
+    # newer builds that change speculative decoding or MoE offload, the code LLMDyno's speed settings rely on
+    out["speed_changes"] = [f"b{x['build']}: {x['title']}" for x in rel.get("recent") or []
+                            if x["build"] > inst["build"] and SPEED_CHANGE_RE.search(x.get("title") or "")][:8]
     if out["outdated"]:
         out["note"] = (f"llama.cpp {inst['version']} is {out['behind']} builds behind the newest release ({rel['tag']}"
                        f"{', ' + str(rel['published_at'])[:10] if rel.get('published_at') else ''}). Newer builds load "
                        "newer models and are often faster.")
+    if out["speed_changes"]:
+        out["note"] = ((out["note"] + " " if out["note"] else "") +
+                       f"{len(out['speed_changes'])} newer build(s) change speculative decoding or MoE offload, "
+                       "which LLMDyno's speed settings use.")
     return out
 
 
@@ -363,6 +387,50 @@ def install(ctx):
     ctx.result = installed()
 
 
+# ------------------------------------------------------------------ what the installed build offers
+_caps_cache: dict = {}
+
+
+def capabilities():
+    """Features of the installed llama-server, read from its own --help (cached per binary): MTP drafting, the MoE
+    expert cache, --load-mode (which replaced --no-mmap and --mlock), tensor overrides and the draft batch size."""
+    inst = installed()
+    if not inst["installed"]:
+        return {}
+    try:
+        key = (inst["path"], os.path.getmtime(inst["path"]))
+    except OSError:
+        return {}
+    if _caps_cache.get("key") != key:
+        try:
+            proc = subprocess.run([inst["path"], "--help"], capture_output=True, text=True, timeout=60,
+                                  encoding="utf-8", errors="replace",
+                                  creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
+            text = (proc.stdout or "") + (proc.stderr or "")
+        except (OSError, subprocess.TimeoutExpired):
+            text = ""
+        _caps_cache.update(key=key, caps=parse_capabilities(text))
+    return dict(_caps_cache["caps"])
+
+
+def parse_capabilities(help_text):
+    t = help_text or ""
+    return {"mtp": "draft-mtp" in t, "moe_cache": "--moe-cache-mib" in t, "load_mode": "--load-mode" in t,
+            "override_tensor": "--override-tensor" in t, "draft_ubatch": "--spec-draft-n-ubatch" in t,
+            "known": bool(t)}
+
+
+def resolve(meta, params, specs=None):
+    """The profile's settings made concrete for this machine now: expert placement, MTP, loading (see placement)."""
+    from ..system import specs as sysspecs
+    s = specs or sysspecs.detect()
+    g = sysspecs.primary_gpu(s)
+    free = (g.get("vram_free_mib") or g.get("vram_total_mib") or 0) if g else 0
+    ram = (s.get("memory") or {}).get("available_bytes")
+    return placement.resolve(meta, params, free, capabilities(), ram / 2**20 if ram else None,
+                             unified=bool(g and g.get("unified")))
+
+
 # ------------------------------------------------------------------ arguments
 def server_args(model_path, p, port, host="127.0.0.1"):
     """llama-server command line for a profile's parameters (see profiles.LOCAL_DEFAULTS)."""
@@ -370,16 +438,12 @@ def server_args(model_path, p, port, host="127.0.0.1"):
          "-c", str(p["ctx"]), "--parallel", str(p.get("parallel", 1)), "--no-mmproj"]
     a += ["-ngl", "all" if p.get("gpu_layers", "all") in ("all", 999, -1) else str(p["gpu_layers"])]
     a += ["--fit", "on" if p.get("auto_fit") else "off"]
-    if p.get("n_cpu_moe"):
-        a += ["--n-cpu-moe", str(p["n_cpu_moe"])]
     a += ["-fa", p.get("flash_attn", "on"), "-ctk", p.get("cache_k", "f16"), "-ctv", p.get("cache_v", "f16")]
     for flag, key in (("-t", "threads"), ("-b", "batch"), ("-ub", "ubatch")):
         if p.get(key):
             a += [flag, str(p[key])]
-    if p.get("mlock"):
-        a += ["--mlock"]
-    if p.get("no_mmap"):
-        a += ["--no-mmap"]
+    # expert placement, MTP drafting, CPU-side tables and the loading mode, as resolve() decided them
+    a += placement.flags(p, capabilities())
     if p.get("swa_full"):
         a += ["--swa-full"]
     s = p.get("sampling") or {}
@@ -503,6 +567,26 @@ class Server:
             time.sleep(1.5)
         self.stop()
         raise TimeoutError(f"llama-server did not become ready within {timeout}s")
+
+    def start_profile(self, model_path, params, log_path, host="127.0.0.1", timeout=900, ctx=None):
+        """start() with settings resolve() made concrete. If llama-server will not start with MTP drafting (a build
+        or a model that turns it down), it starts again without it, so a run never fails for the speed-up alone.
+        Returns (load seconds, the settings it runs with)."""
+        try:
+            return self.start(model_path, params, log_path, host, timeout, ctx), params
+        except RuntimeError as e:
+            if params.get("mtp") != "on":
+                raise
+            why = next((ln.strip() for ln in reversed(str(e).splitlines()) if ln.strip()), "")[:200]
+            p = {**params, "mtp": "off", "mtp_draft_max": None, "spec_draft_ubatch": None}
+            pl = dict(p.get("placement") or {})
+            pl.update(mtp=False, mtp_draft_max=None,
+                      notes=[*pl.get("notes", []), f"llama-server would not start with MTP drafting, so it runs "
+                                                    f"without it ({why})"])
+            p["placement"] = pl
+            if ctx:
+                ctx.log(f"llama-server refused MTP drafting; starting without it: {why}")
+            return self.start(model_path, p, log_path, host, timeout, ctx), p
 
     def stop(self, force=False):
         """force=True kills at once (panic stop); otherwise llama-server gets 30 s to exit cleanly."""

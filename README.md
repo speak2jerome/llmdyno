@@ -22,7 +22,10 @@
 through llama.cpp on your own GPU, or APIs such as OpenAI, Anthropic, Gemini, DeepSeek, Kimi and Qwen), pick an agent
 harness (Pi, OpenCode, Codex CLI, Qwen Code, Crush, Aider, mini-SWE-agent, or your own agent), and LLMDyno runs real
 multi-file coding tasks in offline Docker sandboxes. Hidden tests grade the result, LLM judges can review the code
-blind, and a dashboard compares correctness, code quality, speed, VRAM and cost.
+blind, and a dashboard compares correctness, code quality, speed, VRAM and cost. Local models run as fast as your GPU
+allows: LLMDyno drafts tokens with a model's own MTP head and keeps a mixture of experts that doesn't fit in RAM with a
+GPU cache of its busiest experts (on an RTX 5080, Qwen3.8-27B goes from 66 to 129 tok/s and Qwen4-35B-A3B from 87 to
+181).
 You can drive it from the web dashboard, from Python (`pip install llmdyno`), from the command line, or from
 JavaScript and TypeScript (`npx llmdyno`, `npm install llmdyno`).
 
@@ -84,13 +87,19 @@ a model failed.
 - Warnings before you run: out of memory, **VRAM spilling into shared memory**, CPU offload, context shorter than the
   task needs, risky KV quantization, missing tool-calling support, and a model architecture your llama.cpp build
   can't load yet. Most come with a one-click fix.
-- A decode-speed projection from your GPU's memory bandwidth, which leaves out the draft heads (MTP, EAGLE) some
-  repositories ship next to the model.
+- As fast as the hardware allows, worked out for your GPU at every load: models with a built-in MTP head draft tokens
+  with it (lossless; Qwen3.8-27B on an RTX 5080 goes from 66 to 129 tok/s), a mixture of experts that doesn't fit
+  keeps its experts in RAM with a GPU cache of the busiest (Qwen4-35B-A3B with MTP: 87 → 181 tok/s), and every placement
+  keeps a safety margin so Windows doesn't spill. The fit, the quick test and the editor show what it chose and what
+  it costs in prompt speed.
+- A decode-speed projection from your GPU's memory bandwidth, the placement and MTP drafting, which leaves out the
+  separate draft files (MTP, EAGLE) some repositories ship next to the model.
 
 <img src="https://raw.githubusercontent.com/speak2jerome/llmdyno/main/docs/images/profile-editor.png" alt="LLM profile editor with live VRAM projection, spill warning and context chart" width="100%">
 
 **LLM profiles**: a model plus its exact settings (context, KV cache, offload, MoE experts on CPU, sampling, reasoning).
-A quick test loads the model and measures real VRAM, decode speed and tool calling in about 20 seconds.
+A quick test loads the model and measures real VRAM, generation and prompt speed (also after a 15k-token prompt,
+where spills show), MTP draft acceptance and tool calling in under a minute.
 
 **Cloud providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot (Kimi), Z.ai, Qwen, MiniMax, xAI, Mistral,
 OpenRouter, Groq, Together, Fireworks, Cerebras, a LiteLLM proxy, or any OpenAI-compatible endpoint (Ollama,
@@ -428,6 +437,14 @@ LLMDyno estimates it from the GGUF header before you download, and checks it exa
 file is on disk. It warns about out-of-memory, spilling into shared memory, CPU offload and context limits, and
 re-checks free VRAM right before each model loads, because browsers and games use VRAM too.
 
+### How fast will a local model run?
+As fast as your GPU allows, without tuning flags yourself. Each time a model loads, LLMDyno works out its placement
+for the free VRAM: models with a built-in multi-token-prediction head draft tokens with it (llama.cpp checks every
+one, so answers don't change), and a mixture of experts too big for the GPU keeps its experts in RAM with a GPU cache
+of the busiest. The fit shows the projected speed before you download, and the quick test measures it, prompt speed
+included: the expert cache is fastest for generation but about three times slower on long prompts, and you can
+choose. See [the Library guide](https://speak2jerome.github.io/llmdyno/LIBRARY/#speed-mtp-drafting-the-expert-cache-and-loading).
+
 ### What is "VRAM spilling" and why does it matter?
 On Windows, NVIDIA drivers move GPU memory into system RAM when VRAM runs out (Sysmem Fallback) instead of failing.
 The model keeps working, 5-20x slower, so benchmark numbers quietly become wrong. LLMDyno watches the shared-memory
@@ -484,7 +501,7 @@ Please report security issues privately as described in [SECURITY.md](https://gi
 
 LLMDyno follows [Semantic Versioning](https://semver.org). It is in the 0.x series: minor releases may change the
 data layout or database schema (with automatic migrations), and patch releases only fix bugs. The public Python API
-has its own version, `llmdyno.API_VERSION` (1.0 since LLMDyno 0.7): it changes incompatibly only in a new major
+has its own version, `llmdyno.API_VERSION` (1.0 in LLMDyno 0.7, 1.1 since 0.8): it changes incompatibly only in a new major
 version, after a deprecation. Every run records the LLMDyno version and, for local models, the llama.cpp build that
 produced it, and exports carry the version in the file name. See [CHANGELOG.md](https://github.com/speak2jerome/llmdyno/blob/main/CHANGELOG.md) and
 [docs/RELEASING.md](https://github.com/speak2jerome/llmdyno/blob/main/docs/RELEASING.md).

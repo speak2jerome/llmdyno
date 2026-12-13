@@ -17,7 +17,8 @@ __all__ = ["Profile", "list_profiles", "profile", "cloud_model", "local_model", 
 from ..providers.registry import ENV_KEYS  # noqa: E402 - the vendor -> key environment variables table
 LOCAL_PARAM_NAMES = {"ctx", "gpu_layers", "auto_fit", "fit_margin_mib", "n_cpu_moe", "flash_attn", "cache_k", "cache_v",
                      "threads", "batch", "ubatch", "parallel", "mlock", "no_mmap", "swa_full", "thinking",
-                     "template_kwargs", "reasoning_budget", "max_output_tokens", "extra_args"}
+                     "template_kwargs", "reasoning_budget", "max_output_tokens", "extra_args",
+                     "mtp", "mtp_draft_max", "moe_placement", "moe_cache_mib", "load_mode"}
 SAMPLING_NAMES = {"temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty"}
 CLOUD_PARAM_NAMES = {"ctx", "max_output_tokens", "reasoning_effort", "temperature", "top_p", "api_style", "extra_body"}
 

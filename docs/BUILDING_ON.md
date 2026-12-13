@@ -14,7 +14,7 @@ oldest and the newest versions each range allows, so they fit next to an applica
 import llmdyno
 
 llmdyno.init("/srv/myapp/llmdyno-data")        # optional: a data folder of the application's own
-print(llmdyno.API_VERSION)                     # "1.0"
+print(llmdyno.API_VERSION)                     # "1.1"
 ```
 
 **Or keep it in its own environment** and call the command line with `--json`: every public call is a command
@@ -61,12 +61,19 @@ spec = llmdyno.profile("Qwen 27B 48k").launch_spec("pi", proxy="myapp-llm", sess
 |---|---|
 | `spec_version` | `1`. |
 | `kind`, `api_style`, `model_name` | Local or cloud, the API the harness speaks, and the model id to request (`local-model` for llama-server). |
-| `local` | For local profiles: the model file (`model_path`, `model_exists`), `server.args` (the full llama-server command line), `server.host` and `server.port`, and `llama_cpp` (whether the installed build knows the model's architecture). `server.args` is null with `server.error` set when llama.cpp isn't installed. |
+| `local` | For local profiles: the model file (`model_path`, `model_exists`), `server.args` (the full llama-server command line), `server.host` and `server.port`, `placement` (what the automatic settings resolved to: `moe_placement`, `n_cpu_moe`, `moe_cache_mib`, `mtp`, `mtp_draft_max`, `load_mode`, `cpu_tensors`, `margin_mib`, `notes`), and `llama_cpp` (whether the installed build knows the model's architecture). `server.args` is null with `server.error` set when llama.cpp isn't installed. |
 | `proxy` | The run proxy: `script` (llm_proxy.py, standard library only), `dir`, `alias` and `port`, `upstream`, and `env`, the environment to start it with: prices, budget ledgers, extra headers, and for Claude models the thinking settings below. `ledger_dir` is the host folder to mount at `/budget` so spend counts toward LLMDyno's budgets. |
 | `provider` | For cloud profiles: id, name, vendor, budget and spend so far. |
 | `thinking`, `effort` | For Claude models: `"adaptive"` when the model refuses thinking budgets, and the effort the proxy sends. |
 | `profile` | The profile's id, name, settings, pricing, context and output limit. |
 | `harness` | Its image, home and workspace folders, the `files` to write into its home folder, its `env`, and `command_first` and `command_continue` (stage 1 and later stages; `$PROMPT` holds the prompt). |
+
+For local profiles, `server.args` carries the speed settings a benchmark run would use: MTP drafting with the model's
+own head, the MoE expert cache or layer placement, `--load-mode none` and CPU-side token tables (see
+[the Library guide](LIBRARY.md#speed-mtp-drafting-the-expert-cache-and-loading)). They are worked out from the VRAM
+free when you call `launch_spec()`, so call it before your own llama-server is loaded (stop it first when you change
+profiles), or the placement will plan around memory your server holds. If llama-server refuses to start with MTP
+drafting, drop `--spec-type draft-mtp` and the `--spec-draft-*` arguments; LLMDyno's own runner does that by itself.
 
 The API key is not in the spec. `launch_spec(include_key=True)` adds it as `proxy.key`, in-process only: over the web
 API keys never leave the server, so the call raises `ForbiddenError` there. Start the proxy with that key as

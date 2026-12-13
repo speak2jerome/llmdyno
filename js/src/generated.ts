@@ -425,6 +425,6 @@ export const API_METHODS: Readonly<Record<string, Readonly<Record<string, Operat
 /** Profile settings a cloud model accepts (cloudModel() options beyond the documented ones). */
 export const CLOUD_PARAMS: readonly string[] = ["api_style", "ctx", "extra_body", "max_output_tokens", "reasoning_effort", "temperature", "top_p"];
 /** Profile settings a local (llama.cpp) model accepts. */
-export const LOCAL_PARAMS: readonly string[] = ["auto_fit", "batch", "cache_k", "cache_v", "ctx", "extra_args", "fit_margin_mib", "flash_attn", "gpu_layers", "max_output_tokens", "mlock", "n_cpu_moe", "no_mmap", "parallel", "reasoning_budget", "swa_full", "template_kwargs", "thinking", "threads", "ubatch"];
+export const LOCAL_PARAMS: readonly string[] = ["auto_fit", "batch", "cache_k", "cache_v", "ctx", "extra_args", "fit_margin_mib", "flash_attn", "gpu_layers", "load_mode", "max_output_tokens", "mlock", "moe_cache_mib", "moe_placement", "mtp", "mtp_draft_max", "n_cpu_moe", "no_mmap", "parallel", "reasoning_budget", "swa_full", "template_kwargs", "thinking", "threads", "ubatch"];
 /** Sampling settings of a local model, stored under params.sampling. */
 export const SAMPLING_PARAMS: readonly string[] = ["min_p", "presence_penalty", "repeat_penalty", "temperature", "top_k", "top_p"];

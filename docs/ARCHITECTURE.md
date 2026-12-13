@@ -200,12 +200,36 @@ reviewed; self-preference compares how each judge scores its own model family ag
   (recurrent) and MLA layers handled; compute buffers and CUDA context are estimated and calibrated.
 * **After download**: `llama-fit-params` performs a dry-run allocation for the exact arguments and reports device,
   host, KV and compute memory. LLMDyno compares this with the free VRAM it measures right now.
-* **At run time**: VRAM, Windows shared GPU memory (spill) and llama-server's own fit log are monitored.
+* **At run time**: VRAM, Windows shared GPU memory and llama-server's own fit log are monitored. Shared-memory growth
+  counts as a spill only with dedicated VRAM nearly full: pinned buffers and experts loaded into RAM grow it too.
 * **Unified memory (Apple Silicon)**: the budget is Metal's working-set limit (`iogpu.wired_limit_mb` if set,
   otherwise about 2/3 of RAM up to 36 GB and 3/4 above), not total RAM. Going over it means swapping, not a driver
   spill, so it is reported as out of memory. Offloading layers to the CPU saves nothing there (it is the same memory),
   and the fix offered is a smaller context or quant instead. GPU memory in use and utilisation come from
   IOAccelerator statistics (no root needed); power does not, so Mac runs have no energy figure.
+
+### Placement, MTP drafting and loading
+
+A profile stores choices, most of them `auto`; `inference/placement.py` turns them into concrete llama-server flags
+for the GPU at hand, every time a model loads (benchmark runs, the quick test, local judges, `launch_spec()`), and the
+memory check reports the same resolution. It works from the GGUF summary (layers, experts per layer, the MTP layer,
+per-layer token tables), the free VRAM less the safety margin (`fit_margin_mib`, 1 GB by default), the RAM, and the
+features of the installed llama.cpp, read from `llama-server --help` and cached per binary:
+
+* **Where the experts go** (mixtures of experts): all on the GPU when the model fits with the margin; otherwise every
+  expert in RAM with a GPU cache of the busiest (`--n-cpu-moe <all> --moe-cache-mib M`, M being what the rest leaves);
+  or, without an expert cache in the build or when chosen, the fewest layers' experts in RAM (`--n-cpu-moe N`).
+* **MTP drafting**: models with a multi-token-prediction layer (`nextn_predict_layers`) draft tokens with it
+  (`--spec-type draft-mtp --spec-draft-n-max N`, plus `--spec-draft-n-ubatch 128` with experts in RAM) when the
+  draft's layer, KV cache and compute buffer still fit with the margin. llama.cpp verifies every drafted token, so the
+  output is unchanged. If llama-server will not start with it, it starts again without (`Server.start_profile`).
+* **Loading**: with tensors in RAM, `--load-mode none` when the RAM holds everything placed there (a qwen4exp model's
+  n-gram table becomes resident), otherwise the memory map stays; per-layer token tables are pinned to the CPU with
+  `-ot per_layer_token_embd=CPU`. Older profiles' `no_mmap` and `mlock` map onto `--load-mode` on builds that
+  replaced those flags.
+
+Model summaries carry a `meta_version`; when a newer LLMDyno needs a fact older summaries lack, models are summarized
+again from their local headers the next time a profile uses them.
 
 Warnings (danger / warning / info) include: exceeds VRAM (Linux OOM, Windows spill to shared memory), tight headroom,
 llama.cpp auto-fit moving layers to CPU, partial or MoE CPU offload, CPU-only inference without AVX2/AVX-512, RAM

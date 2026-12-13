@@ -159,15 +159,27 @@ def test_draft_heads_are_not_quants():
 def test_speed_projection_counts_a_cost_per_layer():
     from llmdyno import memory
     gpu = {"bandwidth_gbs": 960}
-    mem = {"cpu": {"weights": 0}}
-    dense = {"total_bytes": 12.5e9, "n_layer": 64}
-    moe = {"total_bytes": 13.2e9, "n_layer": 40, "expert_count": 256, "expert_used": 8, "expert_bytes": [12.6e9]}
-    assert 40 < memory.decode_tps_estimate(dense, {}, mem, gpu) < 50
-    roofline = memory.decode_tps_estimate({**moe, "n_layer": 0}, {}, mem, gpu)
-    # each MoE layer adds 60 µs a token (calibrated: Qwen3.6 35B-A3B measured 163 tok/s, now projected 172)
-    assert memory.decode_tps_estimate(moe, {}, mem, gpu) == pytest.approx(1 / (1 / roofline + 40 * 60e-6), rel=0.01)
-    tiny = {"total_bytes": 0.08e9, "n_layer": 4}
-    assert memory.decode_tps_estimate(tiny, {}, mem, gpu) < 13000            # no longer 55,000
+
+    def model(n_layer, layer_bytes, expert_share=0.0, experts=0):
+        return {"n_layer": n_layer, "layer_bytes": [layer_bytes] * n_layer,
+                "expert_bytes": [layer_bytes * expert_share] * n_layer, "expert_count": experts,
+                "expert_used": 8 if experts else 0, "output_bytes": 0.3e9, "total_bytes": n_layer * layer_bytes}
+
+    dense = model(64, 0.16e9)
+    assert 60 < memory.decode_tps_estimate(dense, {}, None, gpu) < 75       # Qwen3.8-27B: 66 tok/s measured
+    # each layer costs a fixed time per token on top of the bytes it reads, more for a mixture of experts
+    flat = memory.decode_tps_estimate(model(40, 0.33e9, 0.97, 256), {}, None, gpu)
+    no_layers = 1 / (1 / flat - 40 * memory.PER_LAYER_S["moe"])
+    assert no_layers > flat
+    tiny = model(4, 0.02e9)
+    assert memory.decode_tps_estimate(tiny, {}, None, gpu) < 13000            # no longer 55,000
+    # MTP drafting multiplies; experts read from RAM slow it; a GPU cache of them wins some of that back
+    assert memory.decode_tps_estimate(dense, {"mtp": "on", "mtp_draft_max": 4}, None, gpu) > \
+        1.8 * memory.decode_tps_estimate(dense, {}, None, gpu)
+    moe = model(41, 0.42e9, 0.8, 256)
+    by_layer = memory.decode_tps_estimate(moe, {"n_cpu_moe": 41}, None, gpu)
+    cached = memory.decode_tps_estimate(moe, {"n_cpu_moe": 41, "moe_cache_mib": 8192}, None, gpu)
+    assert memory.decode_tps_estimate(moe, {}, None, gpu) > cached > by_layer
 
 
 def test_architecture_support_is_read_from_the_llama_library(monkeypatch, tmp_path):

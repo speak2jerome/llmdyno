@@ -12,6 +12,8 @@ from ..system import apple
 from ..system import specs as sysspecs
 
 NOWIN = subprocess.CREATE_NO_WINDOW if sysspecs.IS_WIN else 0
+SPILL_SHARED_MIB = 384          # shared-memory growth that, with VRAM nearly full, means the driver spilled
+SPILL_NEAR_FULL_MIB = 400       # "nearly full": less than this left of the card's dedicated VRAM
 INSTALL_RE = re.compile(r"\b(pip3?|uv)\s+(install|add)|\bnpm\s+(i|install|add)\b|\b(apt|apt-get|yarn|pnpm|conda)\s+(install|add)\b")
 
 
@@ -58,6 +60,10 @@ def proxy_metrics(path, t0=None, t1=None):
                     "prefill_tps": round(pn / pms * 1000, 1) if pms else None,
                     "decode_tps": round(gn / gms * 1000, 1) if gms else None,
                     "peak_context_tokens": max(t.get("prompt_n", 0) + t.get("cache_n", 0) + t.get("predicted_n", 0) for t in tim)})
+        dn = sum(t.get("draft_n", 0) or 0 for t in tim)
+        if dn:   # MTP (or other speculative) drafting: how many drafted tokens llama.cpp kept
+            da = sum(t.get("draft_n_accepted", 0) or 0 for t in tim)
+            out.update({"draft_tokens": dn, "draft_accepted": da, "draft_acceptance": round(da / dn, 3)})
     elif us:
         inp = sum(u.get("input") or 0 for u in us)
         cached = sum(u.get("cached") or 0 for u in us)
@@ -184,5 +190,9 @@ def gpu_metrics(path, t0, t1, baseline_shared=None):
         base = baseline_shared if baseline_shared is not None else min(shared)
         out["gpu_shared_peak_mib"] = max(shared)
         out["gpu_spill_mib"] = max(0, max(shared) - base)
-        out["spill_detected"] = out["gpu_spill_mib"] > 256 or (total and peak > total - 64)
+        # Windows' shared-memory counter is not a spill meter on its own: llama.cpp's pinned transfer buffers grow it by
+        # 200-350 MiB, and experts kept in RAM without a memory map (--load-mode none) by gigabytes, while VRAM still
+        # has room. The driver spills only once dedicated VRAM is full, so growth counts when VRAM is (nearly) full.
+        near_full = bool(total) and peak > total - SPILL_NEAR_FULL_MIB
+        out["spill_detected"] = bool((near_full and out["gpu_spill_mib"] > SPILL_SHARED_MIB) or (total and peak > total - 64))
     return out

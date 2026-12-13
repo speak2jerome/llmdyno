@@ -155,6 +155,11 @@ def read_header(target, headers=None, client=None):
             "header_bytes": end}
 
 
+# The stored summary's format. Bump it when summarize() learns a fact the memory check needs, and models downloaded
+# before are summarized again from their local headers the next time a profile uses them (hf.refresh_meta).
+META_VERSION = 2          # 2: per_layer_embd_bytes (0.8.0)
+
+
 def _arch_get(kv, arch, key, default=None):
     return kv.get(f"{arch}.{key}", default)
 
@@ -226,6 +231,9 @@ def summarize(headers):
         other += t["bytes"]
     output_bytes = sum(t["bytes"] for t in tensors if t["name"] in ("output.weight", "output_norm.weight"))
     embd_bytes = sum(t["bytes"] for t in tensors if t["name"].startswith("token_embd"))
+    # a per-layer token table: Gemma 3n/4's per-layer embeddings, the n-gram table of Qwen4's qwen4exp models. Only
+    # rows for the current tokens are read, so it belongs on the CPU (and can stay on disk behind the memory map)
+    per_layer_embd_bytes = sum(t["bytes"] for t in tensors if t["name"].startswith("per_layer_token_embd"))
     has_output = any(t["name"] == "output.weight" for t in tensors)
     types = {}
     for t in tensors:
@@ -236,6 +244,7 @@ def summarize(headers):
     n_params = sum(_numel(t["shape"]) for t in tensors)
     sampling = {k.split(".")[-1]: v for k, v in kv.items() if k.startswith("general.sampling.")}
     return {
+        "meta_version": META_VERSION,
         "arch": arch, "name": kv.get("general.name") or kv.get("general.basename") or "", "size_label": kv.get("general.size_label", ""),
         "file_type": kv.get("general.file_type"), "n_params": n_params, "n_layer": n_layer, "n_embd": n_embd,
         "n_head": n_head[0] if n_head else 0, "n_head_kv": n_head_kv, "key_length": key_len, "value_length": val_len,
@@ -249,7 +258,7 @@ def summarize(headers):
         "kv_lora_rank": kv_lora, "rope_dim": rope_dim,
         "expert_count": _arch_get(kv, arch, "expert_count", 0) or 0, "expert_used": _arch_get(kv, arch, "expert_used_count", 0) or 0,
         "layer_bytes": layer_bytes, "expert_bytes": expert_bytes, "other_bytes": other, "output_bytes": output_bytes,
-        "embd_bytes": embd_bytes, "tied_embeddings": not has_output,
+        "embd_bytes": embd_bytes, "per_layer_embd_bytes": per_layer_embd_bytes, "tied_embeddings": not has_output,
         "total_bytes": sum(t["bytes"] for t in tensors), "tensor_types": dict(sorted(types.items(), key=lambda x: -x[1])),
         "chat_template_tools": ("tools" in tmpl) or ("tool_call" in tmpl), "chat_template_thinking": ("think" in tmpl),
         "has_chat_template": bool(tmpl), "sampling": sampling,

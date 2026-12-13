@@ -66,10 +66,11 @@ nothing rather than guessing.
 heads (files with `mtp`, `eagle`, `draft` or `medusa` in the name) next to the model. They speed up a model they are
 paired with and can't be benchmarked alone. The quick fit leaves them out, and importing a folder skips them.
 
-**The projected speed looks too high, or too low.** The projection is memory bandwidth divided by the bytes read per
-token, plus a fixed cost per layer for the work that doesn't depend on size (about 60 µs per MoE layer and 20 µs per
-dense layer). It lands within about 10% on the models we measured, but a different GPU, driver or llama.cpp build can
-move it either way. The quick test measures the real speed.
+**The projected speed looks too high, or too low.** The projection adds up the bytes read per generated token, on the
+GPU and from system RAM (with the expert cache's share served from the GPU), divides by effective bandwidth, adds a
+fixed cost per layer, and multiplies by the speed-up measured for MTP drafting. It was fitted on an RTX 5080 with
+llama.cpp b13171; a different GPU, driver, build or text (draft acceptance depends on it) moves it either way. The
+quick test measures the real speed.
 
 **"port 18180 is used by …".** Another program holds llama-server's port. Change the llama-server port in Settings.
 
@@ -80,9 +81,25 @@ though the profile fitted when you made it.
 
 **Benchmarks are much slower than expected on Windows.** Check for a "spilled to RAM" badge on the run or profile.
 When VRAM runs out, the NVIDIA driver moves memory into system RAM instead of failing, and the model runs five to
-twenty times slower. LLMDyno refuses to load a profile that would spill unless the plan allows it, and flags runs
+twenty times slower. A placement can fit after loading and still spill once a long prompt grows llama.cpp's buffers
+(measured: 103 tok/s with an empty context, 58 after 15k tokens), which is why LLMDyno keeps a safety margin free
+(1 GB by default; raise it in the profile editor, or `fit_margin_mib=`, if runs still spill) and why the quick test
+sends a 15k-token prompt. LLMDyno refuses to load a profile that would spill unless the plan allows it, and flags runs
 where spill happened anyway. In the NVIDIA Control Panel, setting "CUDA - Sysmem Fallback Policy" to "Prefer No
 Sysmem Fallback" makes the driver fail instead.
+
+**Task Manager shows gigabytes of "shared GPU memory" with a mixture of experts, but nothing is slow.** With the
+experts in system RAM and the model loaded without a memory map, Windows counts that RAM as shared GPU memory (14 GB
+for Qwen4-35B-A3B with the expert cache). It is not a spill: the driver spills only once dedicated VRAM is full, and
+LLMDyno flags spill only when VRAM is full and decoding slows down.
+
+**Prompts are slower with the expert cache.** Expected: keeping the experts in system RAM with a GPU cache of the
+busiest makes generation faster but processes prompts about three times slower (Qwen4-35B-A3B: about 800 instead of
+2,800 tokens a second). For prompt-heavy work, set "Where the experts go" to "By layer" (`moe_placement="layers"`).
+
+**"llama-server would not start with MTP drafting, so it runs without it".** The installed llama.cpp turned down
+the model's multi-token-prediction head (an older build, or a model whose MTP layer it doesn't support). The run
+carries on without drafting. Update llama.cpp, or set MTP to Off to skip the attempt.
 
 **Sandboxes can't reach llama-server (Linux with Colima or another Docker VM).** llama-server listens on Docker's
 bridge gateway on Linux, which a Docker running in a VM may not reach. Set `llama_bind_host` in `settings.json` (see
